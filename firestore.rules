@@ -1,0 +1,709 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUidList(listVal) {
+      return listVal is list
+        && listVal.size() >= 1
+        && listVal.size() <= 25
+        && isValidId(listVal[0]);
+    }
+
+    function isValidAwardsList(listVal) {
+      return listVal is list
+        && listVal.size() <= 30
+        && (listVal.size() == 0 || isValidString(listVal[0], 1, 140));
+    }
+
+    function isValidWeightHistory(listVal) {
+      return listVal is list
+        && listVal.size() <= 24
+        && (listVal.size() == 0 || (
+          listVal[0] is map
+          && listVal[0].keys().hasAll(['month', 'weightKg'])
+          && listVal[0].keys().hasOnly(['month', 'weightKg'])
+          && isValidString(listVal[0].month, 1, 20)
+          && listVal[0].weightKg is number
+          && listVal[0].weightKg >= 0
+          && listVal[0].weightKg <= 2000
+        ));
+    }
+
+    function isHarasOwner(harasId) {
+      return exists(/databases/$(database)/documents/haras/$(harasId))
+        && get(/databases/$(database)/documents/haras/$(harasId)).data.ownerId == request.auth.uid;
+    }
+
+    function isHarasMemberOrOwner(harasId, expectedOwnerId) {
+      return exists(/databases/$(database)/documents/haras/$(harasId))
+        && get(/databases/$(database)/documents/haras/$(harasId)).data.ownerId == expectedOwnerId
+        && (
+          get(/databases/$(database)/documents/haras/$(harasId)).data.ownerId == request.auth.uid
+          || request.auth.uid in get(/databases/$(database)/documents/haras/$(harasId)).data.memberUids
+        );
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'activeHarasId', 'theme', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidString(data.displayName, 1, 100)
+        && isValidString(data.email, 3, 160)
+        && (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500))
+        && (!('activeHarasId' in data) || isValidString(data.activeHarasId, 0, 128))
+        && (!('theme' in data) || data.theme in ['light', 'dark'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHaras(data) {
+      return data.keys().hasAll(['name', 'ownerId', 'memberUids', 'fixedCostPerHorse', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'cnpjCpf', 'location', 'logoUrl', 'ownerId', 'memberUids', 'fixedCostPerHorse', 'createdAt', 'updatedAt'])
+        && isValidString(data.name, 2, 100)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.memberUids)
+        && data.ownerId in data.memberUids
+        && data.fixedCostPerHorse is number
+        && data.fixedCostPerHorse >= 0
+        && data.fixedCostPerHorse <= 1000000
+        && (!('cnpjCpf' in data) || isValidString(data.cnpjCpf, 0, 30))
+        && (!('location' in data) || isValidString(data.location, 0, 120))
+        && (!('logoUrl' in data) || isValidString(data.logoUrl, 0, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHarasMember(data) {
+      return data.keys().hasAll(['uid', 'harasId', 'ownerId', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'harasId', 'ownerId', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidString(data.displayName, 1, 100)
+        && isValidString(data.email, 3, 160)
+        && data.role in ['Proprietario', 'Veterinario', 'Tratador', 'Financeiro']
+        && data.status in ['active', 'invited']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHorse(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'name', 'breed', 'sex', 'category', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'name', 'registryNumber', 'breed', 'chip',
+          'coat', 'sex', 'birthDate', 'category', 'stall', 'status', 'photoUrl',
+          'sireName', 'damName', 'paternalGrandsire', 'paternalGranddam',
+          'maternalGrandsire', 'maternalGranddam', 'awards', 'forSale', 'salePrice',
+          'weightKg', 'bodyScore', 'weightHistory', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && data.ownerId in data.sharedWithUids
+        && isValidString(data.name, 1, 100)
+        && isValidString(data.breed, 1, 60)
+        && data.sex in ['Garanhão', 'Égua', 'Castrado', 'Potro', 'Potra']
+        && data.category in ['Matriz', 'Reprodutor', 'Competição', 'Passeio', 'Venda']
+        && data.status in ['Ativo', 'Vendido', 'Falecido']
+        && (!('registryNumber' in data) || isValidString(data.registryNumber, 0, 60))
+        && (!('chip' in data) || isValidString(data.chip, 0, 40))
+        && (!('coat' in data) || isValidString(data.coat, 0, 50))
+        && (!('birthDate' in data) || isValidString(data.birthDate, 0, 20))
+        && (!('stall' in data) || isValidString(data.stall, 0, 40))
+        && (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500))
+        && (!('sireName' in data) || isValidString(data.sireName, 0, 100))
+        && (!('damName' in data) || isValidString(data.damName, 0, 100))
+        && (!('paternalGrandsire' in data) || isValidString(data.paternalGrandsire, 0, 100))
+        && (!('paternalGranddam' in data) || isValidString(data.paternalGranddam, 0, 100))
+        && (!('maternalGrandsire' in data) || isValidString(data.maternalGrandsire, 0, 100))
+        && (!('maternalGranddam' in data) || isValidString(data.maternalGranddam, 0, 100))
+        && (!('awards' in data) || isValidAwardsList(data.awards))
+        && (!('forSale' in data) || data.forSale is bool)
+        && (!('salePrice' in data) || (data.salePrice is number && data.salePrice >= 0))
+        && (!('weightKg' in data) || (data.weightKg is number && data.weightKg >= 0 && data.weightKg <= 2000))
+        && (!('bodyScore' in data) || (data.bodyScore is number && data.bodyScore >= 1 && data.bodyScore <= 9))
+        && (!('weightHistory' in data) || isValidWeightHistory(data.weightHistory))
+        && (!('notes' in data) || isValidString(data.notes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReproduction(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'recordType', 'mareName', 'eventDate', 'pregnancyStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'recordType', 'mareId', 'mareName',
+          'stallionId', 'stallionName', 'recipientMareName', 'method', 'eventDate',
+          'follicleSizeMm', 'pregnancyStatus', 'fetalSex', 'expectedFoalingDate',
+          'foalName', 'colostrumOk', 'navelCareOk', 'contractBuyer', 'contractValue',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && data.recordType in ['Cobertura', 'Ultrassom', 'Parto', 'VendaCobertura']
+        && isValidString(data.mareName, 1, 100)
+        && isValidString(data.eventDate, 1, 20)
+        && data.pregnancyStatus in ['Aguardando', 'Positivo', 'Negativo', 'Parida']
+        && (!('mareId' in data) || isValidString(data.mareId, 0, 128))
+        && (!('stallionId' in data) || isValidString(data.stallionId, 0, 128))
+        && (!('stallionName' in data) || isValidString(data.stallionName, 0, 100))
+        && (!('recipientMareName' in data) || isValidString(data.recipientMareName, 0, 100))
+        && (!('method' in data) || data.method in ['Monta Natural', 'IA Sêmen Fresco', 'IA Sêmen Resfriado', 'IA Sêmen Congelado', 'TE / ICSI'])
+        && (!('follicleSizeMm' in data) || (data.follicleSizeMm is number && data.follicleSizeMm >= 0 && data.follicleSizeMm <= 100))
+        && (!('fetalSex' in data) || data.fetalSex in ['Indefinido', 'Macho', 'Fêmea'])
+        && (!('expectedFoalingDate' in data) || isValidString(data.expectedFoalingDate, 0, 20))
+        && (!('foalName' in data) || isValidString(data.foalName, 0, 100))
+        && (!('colostrumOk' in data) || data.colostrumOk is bool)
+        && (!('navelCareOk' in data) || data.navelCareOk is bool)
+        && (!('contractBuyer' in data) || isValidString(data.contractBuyer, 0, 100))
+        && (!('contractValue' in data) || (data.contractValue is number && data.contractValue >= 0))
+        && (!('notes' in data) || isValidString(data.notes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHealth(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'category', 'title', 'eventDate', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'category',
+          'title', 'activeIngredient', 'professionalName', 'eventDate', 'nextDueDate',
+          'withdrawalDays', 'cost', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && isValidString(data.horseId, 1, 128)
+        && isValidString(data.horseName, 1, 100)
+        && data.category in ['Vacina', 'Vermífugo', 'Exame AIE/Mormo', 'Clínico', 'Ferrageamento']
+        && isValidString(data.title, 1, 120)
+        && isValidString(data.eventDate, 1, 20)
+        && data.status in ['Em dia', 'Atenção', 'Vencido', 'Concluído']
+        && (!('activeIngredient' in data) || isValidString(data.activeIngredient, 0, 100))
+        && (!('professionalName' in data) || isValidString(data.professionalName, 0, 100))
+        && (!('nextDueDate' in data) || isValidString(data.nextDueDate, 0, 20))
+        && (!('withdrawalDays' in data) || (data.withdrawalDays is number && data.withdrawalDays >= 0 && data.withdrawalDays <= 365))
+        && (!('cost' in data) || (data.cost is number && data.cost >= 0))
+        && (!('notes' in data) || isValidString(data.notes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHealthReminder(data) {
+      return data.keys().hasAll([
+          'harasId', 'ownerId', 'sharedWithUids', 'title', 'category', 'horseName',
+          'frequencyDays', 'frequencyLabel', 'notifyTime', 'nextTriggerDate', 'active',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'title', 'category', 'horseId',
+          'horseName', 'frequencyDays', 'frequencyLabel', 'notifyTime', 'nextTriggerDate',
+          'active', 'lastNotifiedAt', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && data.ownerId in data.sharedWithUids
+        && isValidString(data.title, 1, 120)
+        && data.category in ['Vacina', 'Vermífugo', 'Exame AIE/Mormo', 'Clínico', 'Ferrageamento']
+        && isValidString(data.horseName, 1, 100)
+        && data.frequencyDays is number && data.frequencyDays >= 1 && data.frequencyDays <= 730
+        && isValidString(data.frequencyLabel, 1, 60)
+        && isValidString(data.notifyTime, 1, 10)
+        && isValidString(data.nextTriggerDate, 1, 20)
+        && data.active is bool
+        && (!('horseId' in data) || isValidString(data.horseId, 0, 128))
+        && (!('lastNotifiedAt' in data) || isValidString(data.lastNotifiedAt, 0, 40))
+        && (!('notes' in data) || isValidString(data.notes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'horseName', 'docType', 'title', 'issueDate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'docType',
+          'title', 'gtaNumber', 'movementDirection', 'issueDate', 'expiryDate',
+          'origin', 'destination', 'truckPlate', 'driverName', 'fileUrl', 'fileName',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && isValidString(data.horseName, 1, 100)
+        && data.docType in ['GTA', 'Registro Genealógico', 'Passaporte Equestre', 'Atestado AIE/Mormo', 'Nota Fiscal']
+        && isValidString(data.title, 1, 120)
+        && isValidString(data.issueDate, 1, 20)
+        && (!('horseId' in data) || isValidString(data.horseId, 0, 128))
+        && (!('gtaNumber' in data) || isValidString(data.gtaNumber, 0, 50))
+        && (!('movementDirection' in data) || data.movementDirection in ['Saída', 'Entrada', 'Arquivo'])
+        && (!('expiryDate' in data) || isValidString(data.expiryDate, 0, 20))
+        && (!('origin' in data) || isValidString(data.origin, 0, 120))
+        && (!('destination' in data) || isValidString(data.destination, 0, 120))
+        && (!('truckPlate' in data) || isValidString(data.truckPlate, 0, 20))
+        && (!('driverName' in data) || isValidString(data.driverName, 0, 100))
+        && (!('fileUrl' in data) || isValidString(data.fileUrl, 0, 500))
+        && (!('fileName' in data) || isValidString(data.fileName, 0, 160))
+        && (!('notes' in data) || isValidString(data.notes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNutrition(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'stall', 'feedType', 'feedKgPerDay', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'stall',
+          'feedType', 'feedKgPerDay', 'hayType', 'hayKgPerDay', 'supplements',
+          'feedingTimes', 'medicationAlert', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && isValidString(data.horseId, 1, 128)
+        && isValidString(data.horseName, 1, 100)
+        && isValidString(data.stall, 1, 40)
+        && isValidString(data.feedType, 1, 100)
+        && data.feedKgPerDay is number && data.feedKgPerDay >= 0 && data.feedKgPerDay <= 50
+        && (!('hayType' in data) || isValidString(data.hayType, 0, 100))
+        && (!('hayKgPerDay' in data) || (data.hayKgPerDay is number && data.hayKgPerDay >= 0 && data.hayKgPerDay <= 50))
+        && (!('supplements' in data) || isValidString(data.supplements, 0, 200))
+        && (!('feedingTimes' in data) || isValidString(data.feedingTimes, 0, 120))
+        && (!('medicationAlert' in data) || isValidString(data.medicationAlert, 0, 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventory(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'name', 'category', 'unit', 'quantity', 'minQuantity', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'name', 'category', 'unit',
+          'quantity', 'minQuantity', 'dailyConsumption', 'unitCost', 'supplier',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && isValidString(data.name, 1, 100)
+        && data.category in ['Ração', 'Volumoso/Feno', 'Serragem', 'Medicamento', 'Suplemento']
+        && isValidString(data.unit, 1, 20)
+        && data.quantity is number && data.quantity >= 0
+        && data.minQuantity is number && data.minQuantity >= 0
+        && (!('dailyConsumption' in data) || (data.dailyConsumption is number && data.dailyConsumption >= 0))
+        && (!('unitCost' in data) || (data.unitCost is number && data.unitCost >= 0))
+        && (!('supplier' in data) || isValidString(data.supplier, 0, 100))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTraining(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'kind', 'title', 'eventDate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'kind',
+          'title', 'trainer', 'eventDate', 'location', 'discipline', 'placement',
+          'travelCost', 'entryFee', 'progressScore', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && isValidString(data.horseId, 1, 128)
+        && isValidString(data.horseName, 1, 100)
+        && data.kind in ['Treino', 'Prova / Exposição']
+        && isValidString(data.title, 1, 120)
+        && isValidString(data.eventDate, 1, 20)
+        && (!('trainer' in data) || isValidString(data.trainer, 0, 100))
+        && (!('location' in data) || isValidString(data.location, 0, 120))
+        && (!('discipline' in data) || isValidString(data.discipline, 0, 80))
+        && (!('placement' in data) || isValidString(data.placement, 0, 80))
+        && (!('travelCost' in data) || (data.travelCost is number && data.travelCost >= 0))
+        && (!('entryFee' in data) || (data.entryFee is number && data.entryFee >= 0))
+        && (!('progressScore' in data) || (data.progressScore is number && data.progressScore >= 0 && data.progressScore <= 10))
+        && (!('notes' in data) || isValidString(data.notes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinance(data) {
+      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'txType', 'category', 'description', 'amount', 'dueDate', 'paid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'harasId', 'ownerId', 'sharedWithUids', 'txType', 'category', 'description',
+          'amount', 'dueDate', 'paid', 'horseId', 'horseName', 'installmentInfo',
+          'counterparty', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.harasId)
+        && isValidId(data.ownerId)
+        && isValidUidList(data.sharedWithUids)
+        && data.txType in ['Receita', 'Despesa']
+        && isValidString(data.category, 1, 60)
+        && isValidString(data.description, 1, 140)
+        && data.amount is number && data.amount >= 0
+        && isValidString(data.dueDate, 1, 20)
+        && data.paid is bool
+        && (!('horseId' in data) || isValidString(data.horseId, 0, 128))
+        && (!('horseName' in data) || isValidString(data.horseName, 0, 100))
+        && (!('installmentInfo' in data) || isValidString(data.installmentInfo, 0, 40))
+        && (!('counterparty' in data) || isValidString(data.counterparty, 0, 100))
+        && (!('notes' in data) || isValidString(data.notes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Match Rules ---
+
+    // PII Isolated Users Collection
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'activeHarasId', 'theme', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Multi-Haras Tenant Root
+    match /haras/{harasId} {
+      allow get: if isSignedIn() && isValidId(harasId)
+        && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn()
+        && request.auth.uid in resource.data.memberUids;
+      allow create: if isVerified() && isValidId(harasId)
+        && isValidHaras(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(harasId)
+        && isValidHaras(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cnpjCpf', 'location', 'logoUrl', 'fixedCostPerHorse', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(harasId) && existing().ownerId == request.auth.uid;
+
+      // Team Members Subcollection (RBAC)
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(memberId)
+          && (resource == null || existing().ownerId == request.auth.uid || existing().uid == request.auth.uid);
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || resource.data.uid == request.auth.uid);
+        allow create: if isVerified() && isValidId(harasId) && isValidId(memberId)
+          && isValidHarasMember(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasOwner(harasId)
+          && incoming().ownerId == request.auth.uid;
+        allow update: if isVerified() && isValidId(harasId) && isValidId(memberId)
+          && isValidHarasMember(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().harasId == existing().harasId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(memberId)
+          && isHarasOwner(harasId) && existing().uid != existing().ownerId;
+      }
+
+      // Horses Subcollection
+      match /horses/{horseId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(horseId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(horseId)
+          && isValidHorse(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(horseId)
+          && isValidHorse(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'registryNumber', 'breed', 'chip', 'coat', 'sex', 'birthDate',
+              'category', 'stall', 'status', 'photoUrl', 'sireName', 'damName',
+              'paternalGrandsire', 'paternalGranddam', 'maternalGrandsire',
+              'maternalGranddam', 'awards', 'forSale', 'salePrice', 'weightKg',
+              'bodyScore', 'weightHistory', 'notes', 'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['sharedWithUids', 'updatedAt'])
+          );
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(horseId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Reproduction Subcollection
+      match /reproduction/{recordId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(recordId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(recordId)
+          && isValidReproduction(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(recordId)
+          && isValidReproduction(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'recordType', 'mareId', 'mareName', 'stallionId', 'stallionName',
+            'recipientMareName', 'method', 'eventDate', 'follicleSizeMm',
+            'pregnancyStatus', 'fetalSex', 'expectedFoalingDate', 'foalName',
+            'colostrumOk', 'navelCareOk', 'contractBuyer', 'contractValue',
+            'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(recordId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Health Subcollection
+      match /health/{recordId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(recordId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(recordId)
+          && isValidHealth(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(recordId)
+          && isValidHealth(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'horseId', 'horseName', 'category', 'title', 'activeIngredient',
+            'professionalName', 'eventDate', 'nextDueDate', 'withdrawalDays',
+            'cost', 'status', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(recordId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Recurring Health Reminders Subcollection
+      match /health_reminders/{reminderId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(reminderId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(reminderId)
+          && isValidHealthReminder(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(reminderId)
+          && isValidHealthReminder(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'horseId', 'horseName', 'frequencyDays',
+            'frequencyLabel', 'notifyTime', 'nextTriggerDate', 'active',
+            'lastNotifiedAt', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(reminderId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Documents & GTA Subcollection
+      match /documents/{docId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(docId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(docId)
+          && isValidDocument(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(docId)
+          && isValidDocument(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'horseId', 'horseName', 'docType', 'title', 'gtaNumber',
+            'movementDirection', 'issueDate', 'expiryDate', 'origin',
+            'destination', 'truckPlate', 'driverName', 'fileUrl', 'fileName',
+            'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(docId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Nutrition Plans Subcollection
+      match /nutrition/{dietId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(dietId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(dietId)
+          && isValidNutrition(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(dietId)
+          && isValidNutrition(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'horseId', 'horseName', 'stall', 'feedType', 'feedKgPerDay',
+            'hayType', 'hayKgPerDay', 'supplements', 'feedingTimes',
+            'medicationAlert', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(dietId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Inventory Subcollection
+      match /inventory/{itemId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(itemId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(itemId)
+          && isValidInventory(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(itemId)
+          && isValidInventory(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'unit', 'quantity', 'minQuantity',
+            'dailyConsumption', 'unitCost', 'supplier', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(itemId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Training & Competitions Subcollection
+      match /training/{sessionId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(sessionId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(sessionId)
+          && isValidTraining(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(sessionId)
+          && isValidTraining(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'horseId', 'horseName', 'kind', 'title', 'trainer', 'eventDate',
+            'location', 'discipline', 'placement', 'travelCost', 'entryFee',
+            'progressScore', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(sessionId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+
+      // Finance & Cost Centers Subcollection
+      match /finance/{txId} {
+        allow get: if isSignedIn() && isValidId(harasId) && isValidId(txId)
+          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+        allow list: if isSignedIn()
+          && request.auth.uid in resource.data.sharedWithUids;
+        allow create: if isVerified() && isValidId(harasId) && isValidId(txId)
+          && isValidFinance(incoming())
+          && incoming().harasId == harasId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+        allow update: if isVerified() && isValidId(harasId) && isValidId(txId)
+          && isValidFinance(incoming())
+          && incoming().harasId == existing().harasId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'txType', 'category', 'description', 'amount', 'dueDate', 'paid',
+            'horseId', 'horseName', 'installmentInfo', 'counterparty', 'notes',
+            'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(harasId) && isValidId(txId)
+          && isHarasMemberOrOwner(harasId, existing().ownerId);
+      }
+    }
+  }
+}

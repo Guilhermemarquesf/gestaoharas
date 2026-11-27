@@ -1,0 +1,343 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado do usuário autenticado e configurações pessoais.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "activeHarasId": { "type": "string", "maxLength": 128 },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Haras": {
+      "title": "Haras",
+      "description": "Unidade de haras multi-tenant com dados cadastrais e lista de membros autorizados.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "cnpjCpf": { "type": "string", "maxLength": 30 },
+        "location": { "type": "string", "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array", "description": "Lista limitada (máx. 25) de UIDs autorizados" },
+        "fixedCostPerHorse": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerId", "memberUids", "fixedCostPerHorse", "createdAt", "updatedAt"]
+    },
+    "HarasMember": {
+      "title": "HarasMember",
+      "description": "Membro da equipe do haras com papel de acesso (Proprietário, Veterinário, Tratador, Financeiro).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["Proprietario", "Veterinario", "Tratador", "Financeiro"] },
+        "status": { "type": "string", "enum": ["active", "invited"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "harasId", "ownerId", "displayName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Horse": {
+      "title": "Horse",
+      "description": "Ficha individual 360 graus de um equino do plantel.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "registryNumber": { "type": "string", "maxLength": 60 },
+        "breed": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "chip": { "type": "string", "maxLength": 40 },
+        "coat": { "type": "string", "maxLength": 50 },
+        "sex": { "type": "string", "enum": ["Garanhão", "Égua", "Castrado", "Potro", "Potra"] },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "enum": ["Matriz", "Reprodutor", "Competição", "Passeio", "Venda"] },
+        "stall": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Ativo", "Vendido", "Falecido"] },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "sireName": { "type": "string", "maxLength": 100 },
+        "damName": { "type": "string", "maxLength": 100 },
+        "paternalGrandsire": { "type": "string", "maxLength": 100 },
+        "paternalGranddam": { "type": "string", "maxLength": 100 },
+        "maternalGrandsire": { "type": "string", "maxLength": 100 },
+        "maternalGranddam": { "type": "string", "maxLength": 100 },
+        "awards": { "type": "array" },
+        "forSale": { "type": "boolean" },
+        "salePrice": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "bodyScore": { "type": "number" },
+        "weightHistory": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "name", "breed", "sex", "category", "status", "createdAt", "updatedAt"]
+    },
+    "ReproductionRecord": {
+      "title": "ReproductionRecord",
+      "description": "Registro reprodutivo: cobertura, IA, TE/ICSI, ultrassom folicular, gestação e parto.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "recordType": { "type": "string", "enum": ["Cobertura", "Ultrassom", "Parto", "VendaCobertura"] },
+        "mareId": { "type": "string", "maxLength": 128 },
+        "mareName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "stallionId": { "type": "string", "maxLength": 128 },
+        "stallionName": { "type": "string", "maxLength": 100 },
+        "recipientMareName": { "type": "string", "maxLength": 100 },
+        "method": { "type": "string", "enum": ["Monta Natural", "IA Sêmen Fresco", "IA Sêmen Resfriado", "IA Sêmen Congelado", "TE / ICSI"] },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "follicleSizeMm": { "type": "number" },
+        "pregnancyStatus": { "type": "string", "enum": ["Aguardando", "Positivo", "Negativo", "Parida"] },
+        "fetalSex": { "type": "string", "enum": ["Indefinido", "Macho", "Fêmea"] },
+        "expectedFoalingDate": { "type": "string", "maxLength": 20 },
+        "foalName": { "type": "string", "maxLength": 100 },
+        "colostrumOk": { "type": "boolean" },
+        "navelCareOk": { "type": "boolean" },
+        "contractBuyer": { "type": "string", "maxLength": 100 },
+        "contractValue": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "recordType", "mareName", "eventDate", "pregnancyStatus", "createdAt", "updatedAt"]
+    },
+    "HealthRecord": {
+      "title": "HealthRecord",
+      "description": "Registro sanitário: vacinas, vermífugos, AIE/Mormo, prontuário clínico e ferrageamento.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "horseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "horseName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Vacina", "Vermífugo", "Exame AIE/Mormo", "Clínico", "Ferrageamento"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "activeIngredient": { "type": "string", "maxLength": 100 },
+        "professionalName": { "type": "string", "maxLength": 100 },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "nextDueDate": { "type": "string", "maxLength": 20 },
+        "withdrawalDays": { "type": "number" },
+        "cost": { "type": "number" },
+        "status": { "type": "string", "enum": ["Em dia", "Atenção", "Vencido", "Concluído"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "horseId", "horseName", "category", "title", "eventDate", "status", "createdAt", "updatedAt"]
+    },
+    "HealthReminder": {
+      "title": "HealthReminder",
+      "description": "Agendamento recorrente de lembretes sanitários (vacinas, vermífugos, exames) com notificação no navegador.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Vacina", "Vermífugo", "Exame AIE/Mormo", "Clínico", "Ferrageamento"] },
+        "horseId": { "type": "string", "maxLength": 128 },
+        "horseName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "frequencyDays": { "type": "number" },
+        "frequencyLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "notifyTime": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "nextTriggerDate": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "lastNotifiedAt": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "title", "category", "horseName", "frequencyDays", "frequencyLabel", "notifyTime", "nextTriggerDate", "active", "createdAt", "updatedAt"]
+    },
+    "DocumentRecord": {
+      "title": "DocumentRecord",
+      "description": "Documentação legal, passaporte, AIE/Mormo, notas fiscais e GTAs de trânsito.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "horseId": { "type": "string", "maxLength": 128 },
+        "horseName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "docType": { "type": "string", "enum": ["GTA", "Registro Genealógico", "Passaporte Equestre", "Atestado AIE/Mormo", "Nota Fiscal"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gtaNumber": { "type": "string", "maxLength": 50 },
+        "movementDirection": { "type": "string", "enum": ["Saída", "Entrada", "Arquivo"] },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "origin": { "type": "string", "maxLength": 120 },
+        "destination": { "type": "string", "maxLength": 120 },
+        "truckPlate": { "type": "string", "maxLength": 20 },
+        "driverName": { "type": "string", "maxLength": 100 },
+        "fileUrl": { "type": "string", "maxLength": 500 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "horseName", "docType", "title", "issueDate", "createdAt", "updatedAt"]
+    },
+    "NutritionPlan": {
+      "title": "NutritionPlan",
+      "description": "Plano nutricional individual por baia e QR Code para tratadores.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "horseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "horseName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "stall": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "feedType": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "feedKgPerDay": { "type": "number" },
+        "hayType": { "type": "string", "maxLength": 100 },
+        "hayKgPerDay": { "type": "number" },
+        "supplements": { "type": "string", "maxLength": 200 },
+        "feedingTimes": { "type": "string", "maxLength": 120 },
+        "medicationAlert": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "horseId", "horseName", "stall", "feedType", "feedKgPerDay", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Item de almoxarifado (ração, feno, serragem, medicamentos, suplementos).",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Ração", "Volumoso/Feno", "Serragem", "Medicamento", "Suplemento"] },
+        "unit": { "type": "string", "maxLength": 20 },
+        "quantity": { "type": "number" },
+        "minQuantity": { "type": "number" },
+        "dailyConsumption": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "name", "category", "unit", "quantity", "minQuantity", "createdAt", "updatedAt"]
+    },
+    "TrainingEvent": {
+      "title": "TrainingEvent",
+      "description": "Agenda de treinamento, exposições, provas e resultados esportivos.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "horseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "horseName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "kind": { "type": "string", "enum": ["Treino", "Prova / Exposição"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "trainer": { "type": "string", "maxLength": 100 },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 120 },
+        "discipline": { "type": "string", "maxLength": 80 },
+        "placement": { "type": "string", "maxLength": 80 },
+        "travelCost": { "type": "number" },
+        "entryFee": { "type": "number" },
+        "progressScore": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "horseId", "horseName", "kind", "title", "eventDate", "createdAt", "updatedAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Lançamento financeiro (Receita ou Despesa) com centro de custos por animal.",
+      "type": "object",
+      "properties": {
+        "harasId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharedWithUids": { "type": "array" },
+        "txType": { "type": "string", "enum": ["Receita", "Despesa"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "paid": { "type": "boolean" },
+        "horseId": { "type": "string", "maxLength": 128 },
+        "horseName": { "type": "string", "maxLength": 100 },
+        "installmentInfo": { "type": "string", "maxLength": 40 },
+        "counterparty": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["harasId", "ownerId", "sharedWithUids", "txType", "category", "description", "amount", "dueDate", "paid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado do usuário autenticado."
+    },
+    "/haras/{harasId}": {
+      "schema": { "$ref": "#/entities/Haras" },
+      "description": "Cadastro principal de cada Haras (multi-tenant)."
+    },
+    "/haras/{harasId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/HarasMember" },
+      "description": "Membros da equipe do haras e permissões."
+    },
+    "/haras/{harasId}/horses/{horseId}": {
+      "schema": { "$ref": "#/entities/Horse" },
+      "description": "Plantel de equinos do haras."
+    },
+    "/haras/{harasId}/reproduction/{recordId}": {
+      "schema": { "$ref": "#/entities/ReproductionRecord" },
+      "description": "Coberturas, ultrassons, gestações e partos do haras."
+    },
+    "/haras/{harasId}/health/{recordId}": {
+      "schema": { "$ref": "#/entities/HealthRecord" },
+      "description": "Calendário sanitário, prontuário clínico e ferrageamento."
+    },
+    "/haras/{harasId}/health_reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/HealthReminder" },
+      "description": "Agendamentos recorrentes de lembretes de saúde e notificações."
+    },
+    "/haras/{harasId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentRecord" },
+      "description": "Documentos legais, passaportes e GTAs."
+    },
+    "/haras/{harasId}/nutrition/{dietId}": {
+      "schema": { "$ref": "#/entities/NutritionPlan" },
+      "description": "Dietas individualizadas por baia."
+    },
+    "/haras/{harasId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Estoque do almoxarifado do haras."
+    },
+    "/haras/{harasId}/training/{sessionId}": {
+      "schema": { "$ref": "#/entities/TrainingEvent" },
+      "description": "Treinos e competições do plantel."
+    },
+    "/haras/{harasId}/finance/{txId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "Fluxo de caixa e centro de custos por animal."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "EquiGestor Haras",
+  "description": "Sistema completo de gestão equestre e de haras de alto padrão com PWA instalável, controle de plantel, reprodução, sanidade, GTA, nutrição e centro de custos.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
