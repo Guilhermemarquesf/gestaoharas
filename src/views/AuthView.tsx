@@ -73,6 +73,9 @@ export const AuthView: React.FC = () => {
     if (code === 'auth/popup-closed-by-user') {
       return 'A janela de login do Google foi fechada antes da conclusão.';
     }
+    if (code === 'auth/unauthorized-domain') {
+      return `O domínio "${window.location.hostname}" não está autorizado para autenticação neste projeto Firebase. Adicione-o em Authentication → Settings → Authorized domains no Console do Firebase e tente novamente.`;
+    }
     return err instanceof Error ? err.message : 'Não foi possível autenticar. Tente novamente.';
   };
 
