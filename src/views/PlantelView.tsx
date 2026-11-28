@@ -23,11 +23,12 @@ import {
   Printer,
   Scale,
   TrendingUp,
+  Send,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { HORSE_IMAGES } from '../data/seedData';
 import { parseFriendlyFirestoreError } from '../lib/firebase';
-import { exportHorseSalePdf } from '../utils/pdfExport';
+import { exportHorseSalePdf, shareHorseSalePdf } from '../utils/pdfExport';
 import { openWhatsAppText } from '../utils/whatsapp';
 import {
   compressHorsePhoto,
@@ -125,6 +126,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const [photoRefreshKey, setPhotoRefreshKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const localPhotoUrls = localPhotoState.harasId === activeHaras.id ? localPhotoState.urls : {};
 
   useEffect(() => {
@@ -423,6 +425,62 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     openWhatsAppText(lines);
   };
 
+  const getHorseSalePdfPhotoOptions = async (horse: Horse) => {
+    let photoBlob: Blob | null = null;
+    try {
+      const localPhotos = await getLocalHorsePhotoBlobs(activeHaras.id, [horse.id]);
+      photoBlob = localPhotos.get(horse.id) || null;
+    } catch {
+      photoBlob = null;
+    }
+    return {
+      photoBlob,
+      photoUrl: getHorsePhotoUrl(horse),
+    };
+  };
+
+  const handleDownloadSalePdf = async (horse: Horse) => {
+    setPdfBusy(true);
+    try {
+      const photoOptions = await getHorseSalePdfPhotoOptions(horse);
+      await exportHorseSalePdf(
+        horse,
+        activeHaras,
+        getOffspring(horse),
+        health,
+        photoOptions
+      );
+      notify('PDF comercial gerado para download.');
+    } catch {
+      notify('Não foi possível gerar o PDF comercial.', 'error');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const handleShareSalePdf = async (horse: Horse) => {
+    setPdfBusy(true);
+    try {
+      const photoOptions = await getHorseSalePdfPhotoOptions(horse);
+      const outcome = await shareHorseSalePdf(
+        horse,
+        activeHaras,
+        getOffspring(horse),
+        health,
+        photoOptions
+      );
+      if (outcome === 'shared') {
+        notify('PDF comercial enviado para compartilhamento.');
+      } else if (outcome === 'downloaded') {
+        notify('PDF gerado com a foto atualizada e baixado para envio.');
+      }
+    } catch {
+      notify('Não foi possível gerar o PDF para envio.', 'error');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -632,19 +690,22 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    exportHorseSalePdf(
-                      selectedHorse,
-                      activeHaras,
-                      getOffspring(selectedHorse),
-                      health
-                    );
-                    notify('PDF comercial gerado para download.');
-                  }}
-                  className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  disabled={pdfBusy}
+                  onClick={() => void handleDownloadSalePdf(selectedHorse)}
+                  className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                 >
                   <FileDown className="w-4 h-4" />
-                  <span className="hidden sm:inline">PDF Venda</span>
+                  <span className="hidden sm:inline">{pdfBusy ? 'Gerando...' : 'PDF Venda'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={pdfBusy}
+                  onClick={() => void handleShareSalePdf(selectedHorse)}
+                  title="Enviar PDF com foto atualizada"
+                  className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap disabled:opacity-60"
+                >
+                  <Send className="w-4 h-4 text-[#1B4332] dark:text-[#D4A373]" />
+                  <span className="hidden sm:inline">Enviar PDF</span>
                 </button>
                 <button
                   type="button"

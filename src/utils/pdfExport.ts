@@ -13,34 +13,149 @@ function formatCurrency(val: number): string {
   }).format(val);
 }
 
-function loadImageAsDataUrl(url: string): Promise<string | null> {
+interface LoadedPdfImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface HorseSalePdfOptions {
+  photoBlob?: Blob | null;
+  photoUrl?: string;
+}
+
+function drawSourceToJpeg(
+  source: CanvasImageSource,
+  width: number,
+  height: number
+): LoadedPdfImage | null {
+  try {
+    if (typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return {
+      dataUrl: canvas.toDataURL('image/jpeg', 0.85),
+      width: canvas.width,
+      height: canvas.height,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string | null> {
+  if (typeof FileReader !== 'undefined') {
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  }
+  return null;
+}
+
+async function loadBlobAsPdfImage(blob: Blob): Promise<LoadedPdfImage | null> {
+  if (typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(blob);
+      const rendered = drawSourceToJpeg(bitmap, bitmap.width, bitmap.height);
+      if (rendered) return rendered;
+    } catch {
+      // fall through to object URL / FileReader fallback
+    } finally {
+      bitmap?.close?.();
+    }
+  }
+
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Image !== 'undefined') {
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const loaded = await loadUrlAsPdfImage(objectUrl);
+      if (loaded) return loaded;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  if (blob.type === 'image/jpeg' || blob.type === 'image/jpg') {
+    const dataUrl = await blobToDataUrl(blob);
+    if (dataUrl) {
+      return { dataUrl, width: 4, height: 3 };
+    }
+  }
+
+  return null;
+}
+
+function loadUrlAsPdfImage(url: string): Promise<LoadedPdfImage | null> {
+  if (typeof Image === 'undefined') return Promise.resolve(null);
+
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (/^https?:\/\//i.test(url)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(null);
-        ctx.drawImage(img, 0, 0);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
-      } catch {
-        resolve(null);
+      const rendered = drawSourceToJpeg(
+        img,
+        img.naturalWidth || img.width || 4,
+        img.naturalHeight || img.height || 3
+      );
+      if (rendered) {
+        resolve(rendered);
+        return;
       }
+      if (/^data:image\/jpe?g/i.test(url)) {
+        resolve({
+          dataUrl: url,
+          width: img.naturalWidth || img.width || 4,
+          height: img.naturalHeight || img.height || 3,
+        });
+        return;
+      }
+      resolve(null);
     };
     img.onerror = () => resolve(null);
     img.src = url;
   });
 }
 
-export async function exportHorseSalePdf(
+async function resolveHorsePdfImage(
+  horse: Horse,
+  options?: HorseSalePdfOptions
+): Promise<LoadedPdfImage | null> {
+  if (options?.photoBlob) {
+    const fromBlob = await loadBlobAsPdfImage(options.photoBlob);
+    if (fromBlob) return fromBlob;
+  }
+
+  const candidateUrls = [options?.photoUrl, horse.photoUrl].filter(
+    (value, idx, arr): value is string => Boolean(value) && arr.indexOf(value) === idx
+  );
+
+  for (const url of candidateUrls) {
+    const fromUrl = await loadUrlAsPdfImage(url);
+    if (fromUrl) return fromUrl;
+  }
+
+  return null;
+}
+
+export async function createHorseSalePdf(
   horse: Horse,
   haras: Haras,
   offspring: Horse[],
-  healthRecords: HealthRecord[]
-) {
+  healthRecords: HealthRecord[],
+  options?: HorseSalePdfOptions
+): Promise<{ doc: jsPDF; blob: Blob; fileName: string }> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
   // Header band
@@ -55,17 +170,24 @@ export async function exportHorseSalePdf(
   doc.setFontSize(9);
   doc.text(`${haras.location || 'Gestão Equestre Profissional'}`, 14, 28);
 
-  let y = 40;
+  const y = 40;
+  const loadedImage = await resolveHorsePdfImage(horse, options);
 
-  if (horse.photoUrl) {
-    const dataUrl = await loadImageAsDataUrl(horse.photoUrl);
-    if (dataUrl) {
-      doc.addImage(dataUrl, 'JPEG', 14, y, 76, 57);
-    }
+  if (loadedImage) {
+    const boxW = 76;
+    const boxH = 57;
+    const imgW = Math.max(1, loadedImage.width);
+    const imgH = Math.max(1, loadedImage.height);
+    const scale = Math.min(boxW / imgW, boxH / imgH);
+    const drawW = imgW * scale;
+    const drawH = imgH * scale;
+    const drawX = 14 + (boxW - drawW) / 2;
+    const drawY = y + (boxH - drawH) / 2;
+    doc.addImage(loadedImage.dataUrl, 'JPEG', drawX, drawY, drawW, drawH);
   }
 
   // Identification block
-  const xInfo = horse.photoUrl ? 96 : 14;
+  const xInfo = loadedImage ? 96 : 14;
   doc.setTextColor(20, 32, 27);
   doc.setFontSize(12);
   doc.text('Identificação & Registro', xInfo, y + 5);
@@ -74,6 +196,7 @@ export async function exportHorseSalePdf(
   const details = [
     `Raça: ${horse.breed}`,
     `Registro: ${horse.registryNumber || 'Em andamento'}`,
+    horse.breeder ? `Criador: ${horse.breeder}` : null,
     `Chip Eletrônico: ${horse.chip || 'Não informado'}`,
     `Sexo: ${horse.sex} · Pelagem: ${horse.coat || '—'}`,
     `Nascimento: ${horse.birthDate || '—'}`,
@@ -82,81 +205,82 @@ export async function exportHorseSalePdf(
     horse.forSale && horse.salePrice
       ? `Valor Comercial: ${formatCurrency(horse.salePrice)}`
       : 'Plantel Permanente',
-  ];
+  ].filter((line): line is string => Boolean(line));
+
   details.forEach((line, idx) => {
-    doc.text(line, xInfo, y + 12 + idx * 6);
+    doc.text(line, xInfo, y + 12 + idx * 5.6);
   });
 
-  y = 108;
+  let nextY = 108;
 
   // Genealogy box
   doc.setDrawColor(212, 163, 115);
   doc.setFillColor(248, 249, 250);
-  doc.roundedRect(14, y, 182, 42, 2, 2, 'FD');
+  doc.roundedRect(14, nextY, 182, 42, 2, 2, 'FD');
   doc.setTextColor(27, 67, 50);
   doc.setFontSize(11);
-  doc.text('Árvore Genealógica (3 Gerações)', 18, y + 7);
+  doc.text('Árvore Genealógica (3 Gerações)', 18, nextY + 7);
   doc.setFontSize(9);
   doc.setTextColor(40, 50, 45);
-  doc.text(`Pai: ${horse.sireName || 'Não registrado'}`, 18, y + 15);
-  doc.text(`  Avô Paterno: ${horse.paternalGrandsire || '—'}`, 18, y + 21);
-  doc.text(`  Avó Paterna: ${horse.paternalGranddam || '—'}`, 18, y + 27);
-  doc.text(`Mãe: ${horse.damName || 'Não registrada'}`, 108, y + 15);
-  doc.text(`  Avô Materno: ${horse.maternalGrandsire || '—'}`, 108, y + 21);
-  doc.text(`  Avó Materna: ${horse.maternalGranddam || '—'}`, 108, y + 27);
-  doc.text(`Progênie Registrada no Haras: ${offspring.length} filho(s)`, 18, y + 36);
+  doc.text(`Pai: ${horse.sireName || 'Não registrado'}`, 18, nextY + 15);
+  doc.text(`  Avô Paterno: ${horse.paternalGrandsire || '—'}`, 18, nextY + 21);
+  doc.text(`  Avó Paterna: ${horse.paternalGranddam || '—'}`, 18, nextY + 27);
+  doc.text(`Mãe: ${horse.damName || 'Não registrada'}`, 108, nextY + 15);
+  doc.text(`  Avô Materno: ${horse.maternalGrandsire || '—'}`, 108, nextY + 21);
+  doc.text(`  Avó Materna: ${horse.maternalGranddam || '—'}`, 108, nextY + 27);
+  doc.text(`Progênie Registrada no Haras: ${offspring.length} filho(s)`, 18, nextY + 36);
 
-  y += 50;
+  nextY += 50;
 
   // Awards
   doc.setTextColor(27, 67, 50);
   doc.setFontSize(11);
-  doc.text('Premiações e Títulos', 14, y);
-  y += 6;
+  doc.text('Premiações e Títulos', 14, nextY);
+  nextY += 6;
   doc.setFontSize(9);
   doc.setTextColor(50, 60, 55);
   if (horse.awards && horse.awards.length > 0) {
     horse.awards.forEach((award) => {
-      doc.text(`• ${award}`, 16, y);
-      y += 5.5;
+      doc.text(`• ${award}`, 16, nextY);
+      nextY += 5.5;
     });
   } else {
-    doc.text('• Sem títulos cadastrados até o momento.', 16, y);
-    y += 6;
+    doc.text('• Sem títulos cadastrados até o momento.', 16, nextY);
+    nextY += 6;
   }
 
-  y += 4;
+  nextY += 4;
   // Health summary
   doc.setTextColor(27, 67, 50);
   doc.setFontSize(11);
-  doc.text('Histórico Sanitário Recente', 14, y);
-  y += 6;
+  doc.text('Histórico Sanitário Recente', 14, nextY);
+  nextY += 6;
   doc.setFontSize(8.5);
   doc.setTextColor(50, 60, 55);
   const horseHealth = healthRecords.filter((h) => h.horseId === horse.id).slice(0, 6);
   if (horseHealth.length === 0) {
-    doc.text('Nenhum procedimento registrado.', 16, y);
+    doc.text('Nenhum procedimento registrado.', 16, nextY);
   } else {
     horseHealth.forEach((rec) => {
       doc.text(
         `• ${rec.eventDate} | ${rec.category}: ${rec.title} (${rec.status})`,
         16,
-        y
+        nextY
       );
-      y += 5;
+      nextY += 5;
     });
   }
 
   if (horse.notes) {
-    y += 6;
+    nextY += 6;
     doc.setTextColor(27, 67, 50);
     doc.setFontSize(10.5);
-    doc.text('Observações Técnicas', 14, y);
-    y += 5;
+    doc.text('Observações Técnicas', 14, nextY);
+    nextY += 5;
     doc.setTextColor(60, 70, 65);
     doc.setFontSize(9);
     const lines = doc.splitTextToSize(horse.notes, 180);
-    doc.text(lines, 14, y);
+    doc.text(lines, 14, nextY);
   }
 
   doc.setFontSize(8);
@@ -167,7 +291,66 @@ export async function exportHorseSalePdf(
     286
   );
 
-  doc.save(`Ficha_${horse.name.replace(/\s+/g, '_')}.pdf`);
+  const fileName = `Ficha_${horse.name.replace(/\s+/g, '_')}.pdf`;
+  const blob = doc.output('blob');
+  return { doc, blob, fileName };
+}
+
+export async function exportHorseSalePdf(
+  horse: Horse,
+  haras: Haras,
+  offspring: Horse[],
+  healthRecords: HealthRecord[],
+  options?: HorseSalePdfOptions
+): Promise<string> {
+  const { doc, fileName } = await createHorseSalePdf(
+    horse,
+    haras,
+    offspring,
+    healthRecords,
+    options
+  );
+  doc.save(fileName);
+  return fileName;
+}
+
+export async function shareHorseSalePdf(
+  horse: Horse,
+  haras: Haras,
+  offspring: Horse[],
+  healthRecords: HealthRecord[],
+  options?: HorseSalePdfOptions
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const { doc, blob, fileName } = await createHorseSalePdf(
+    horse,
+    haras,
+    offspring,
+    healthRecords,
+    options
+  );
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    const file = new File([blob], fileName, { type: 'application/pdf' });
+    const canShareFile =
+      typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+    if (canShareFile) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: `Ficha Comercial · ${horse.name}`,
+          text: `${haras.name} — Ficha Oficial de ${horse.name}`,
+        });
+        return 'shared';
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          return 'cancelled';
+        }
+      }
+    }
+  }
+
+  doc.save(fileName);
+  return 'downloaded';
 }
 
 export function exportFinancialPdf(
@@ -315,4 +498,3 @@ export function exportHealth7DaysPdf(haras: Haras, recentRecords: HealthRecord[]
 
   doc.save(`Sanidade_7Dias_${haras.name.replace(/\s+/g, '_')}.pdf`);
 }
-
