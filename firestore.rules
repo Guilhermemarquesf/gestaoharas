@@ -130,7 +130,7 @@ service cloud.firestore {
         && data.uid == request.auth.uid
         && isValidString(data.displayName, 1, 100)
         && isValidString(data.email, 3, 160)
-        && (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500))
+        && (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 50000))
         && (!('activeHarasId' in data) || isValidString(data.activeHarasId, 0, 128))
         && (!('theme' in data) || data.theme in ['light', 'dark'])
         && data.createdAt is timestamp
@@ -149,7 +149,7 @@ service cloud.firestore {
         && data.fixedCostPerHorse <= 1000000
         && (!('cnpjCpf' in data) || isValidString(data.cnpjCpf, 0, 30))
         && (!('location' in data) || isValidString(data.location, 0, 120))
-        && (!('logoUrl' in data) || isValidString(data.logoUrl, 0, 500))
+        && (!('logoUrl' in data) || isValidString(data.logoUrl, 0, 50000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -210,7 +210,7 @@ service cloud.firestore {
         && data.status in ['Ativo', 'Vendido', 'Falecido']
         && (!('birthDate' in data) || isValidString(data.birthDate, 0, 20))
         && (!('stall' in data) || isValidString(data.stall, 0, 40))
-        && (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500))
+        && (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 50000))
         && (!('sireName' in data) || isValidString(data.sireName, 0, 100))
         && (!('damName' in data) || isValidString(data.damName, 0, 100))
         && (!('paternalGrandsire' in data) || isValidString(data.paternalGrandsire, 0, 100))
@@ -373,7 +373,7 @@ service cloud.firestore {
         && (!('destination' in data) || isValidString(data.destination, 0, 120))
         && (!('truckPlate' in data) || isValidString(data.truckPlate, 0, 20))
         && (!('driverName' in data) || isValidString(data.driverName, 0, 100))
-        && (!('fileUrl' in data) || isValidString(data.fileUrl, 0, 500))
+        && (!('fileUrl' in data) || isValidString(data.fileUrl, 0, 50000))
         && (!('fileName' in data) || isValidString(data.fileName, 0, 160))
         && (!('notes' in data) || isValidString(data.notes, 0, 1000))
         && data.createdAt is timestamp
