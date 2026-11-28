@@ -432,9 +432,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const membersCheck = await getDocs(
             query(collection(db, 'haras', existingHarasId, 'members'), where('ownerId', '==', u.uid))
           );
-          if (!membersCheck.empty) {
-            return;
-          }
+          return;
         } catch (error) {
           handleFirestoreError(error, OperationType.LIST, `haras/${existingHarasId}/members`);
         }
