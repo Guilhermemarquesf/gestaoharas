@@ -43,6 +43,10 @@ export const DocumentosView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setUploadError(null);
+    if (file && !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setUploadError('Use um PDF ou uma imagem JPG, PNG ou WebP.');
+      return;
+    }
     if (file && file.size > 5 * 1024 * 1024) {
       setUploadError('O arquivo deve ter no máximo 5 MB.');
       return;
@@ -395,7 +399,7 @@ export const DocumentosView: React.FC = () => {
                   <span>{file ? file.name : 'Selecionar PDF ou imagem do documento'}</span>
                   <input
                     type="file"
-                    accept=".pdf,image/*"
+                    accept=".pdf,image/jpeg,image/png,image/webp"
                     className="hidden"
                     onChange={(e) => {
                       setUploadError(null);
