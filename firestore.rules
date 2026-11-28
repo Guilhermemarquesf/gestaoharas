@@ -39,6 +39,14 @@ service cloud.firestore {
         && isValidId(listVal[0]);
     }
 
+    function isValidHarasShareList(harasId, listVal) {
+      let harasPath = /databases/$(database)/documents/haras/$(harasId);
+      return isValidId(harasId)
+        && isValidUidList(listVal)
+        && exists(harasPath)
+        && listVal.hasOnly(get(harasPath).data.memberUids);
+    }
+
     function isValidAwardsList(listVal) {
       return listVal is list
         && listVal.size() <= 30
@@ -64,12 +72,53 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/haras/$(harasId)).data.ownerId == request.auth.uid;
     }
 
+    function isCurrentHarasMember(harasId) {
+      let harasPath = /databases/$(database)/documents/haras/$(harasId);
+      return isValidId(harasId)
+        && exists(harasPath)
+        && (
+          get(harasPath).data.ownerId == request.auth.uid
+          || request.auth.uid in get(harasPath).data.memberUids
+        );
+    }
+
     function isHarasMemberOrOwner(harasId, expectedOwnerId) {
       return exists(/databases/$(database)/documents/haras/$(harasId))
         && get(/databases/$(database)/documents/haras/$(harasId)).data.ownerId == expectedOwnerId
         && (
           get(/databases/$(database)/documents/haras/$(harasId)).data.ownerId == request.auth.uid
           || request.auth.uid in get(/databases/$(database)/documents/haras/$(harasId)).data.memberUids
+        );
+    }
+
+    function canReadSharedDoc(harasId, data) {
+      return isSignedIn()
+        && isCurrentHarasMember(harasId)
+        && (request.auth.uid in data.sharedWithUids || isHarasOwner(harasId));
+    }
+
+    function hasInviteJoin(harasId, inviteCode) {
+      let memberPath = /databases/$(database)/documents/haras/$(harasId)/members/$(request.auth.uid);
+      let invitePath = /databases/$(database)/documents/teamInvites/$(inviteCode);
+      return isValidId(inviteCode)
+        && existsAfter(memberPath)
+        && getAfter(memberPath).data.uid == request.auth.uid
+        && getAfter(memberPath).data.harasId == harasId
+        && getAfter(memberPath).data.inviteCode == inviteCode
+        && existsAfter(invitePath)
+        && getAfter(invitePath).data.harasId == harasId
+        && getAfter(invitePath).data.ownerId == getAfter(memberPath).data.ownerId
+        && getAfter(invitePath).data.role == getAfter(memberPath).data.role
+        && getAfter(invitePath).data.usedAt == request.time
+        && getAfter(invitePath).data.expiresAt > request.time;
+    }
+
+    function removesCurrentMember(harasId, memberUid) {
+      let harasPath = /databases/$(database)/documents/haras/$(harasId);
+      return memberUid is string
+        && (
+          !(memberUid in get(harasPath).data.memberUids)
+          || !(memberUid in getAfter(harasPath).data.memberUids)
         );
     }
 
@@ -108,7 +157,7 @@ service cloud.firestore {
 
     function isValidHarasMember(data) {
       return data.keys().hasAll(['uid', 'harasId', 'ownerId', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'harasId', 'ownerId', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'harasId', 'ownerId', 'displayName', 'email', 'role', 'status', 'inviteCode', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && isValidId(data.harasId)
         && isValidId(data.ownerId)
@@ -116,20 +165,42 @@ service cloud.firestore {
         && isValidString(data.email, 3, 160)
         && data.role in ['Proprietario', 'Veterinario', 'Tratador', 'Financeiro']
         && data.status in ['active', 'invited']
+        && (!('inviteCode' in data) || isValidId(data.inviteCode))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidHorseProfileFields(data) {
+      return (!('breeder' in data) || isValidString(data.breeder, 0, 100))
+        && (!('horseOwner' in data) || isValidString(data.horseOwner, 0, 100))
+        && (!('book' in data) || isValidString(data.book, 0, 60))
+        && (!('registryNumber' in data) || isValidString(data.registryNumber, 0, 60))
+        && (!('chip' in data) || isValidString(data.chip, 0, 40))
+        && (!('coat' in data) || isValidString(data.coat, 0, 50))
+        && (!('exam' in data) || isValidString(data.exam, 0, 100))
+        && (!('alive' in data) || data.alive is bool)
+        && (!('blocked' in data) || data.blocked is bool);
+    }
+
     function isValidHorse(data) {
-      return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'name', 'breed', 'sex', 'category', 'status', 'createdAt', 'updatedAt'])
+      return (
+        data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'name', 'breed', 'sex', 'category', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'harasId', 'ownerId', 'sharedWithUids', 'name', 'registryNumber', 'breed', 'chip',
-          'coat', 'sex', 'birthDate', 'category', 'stall', 'status', 'photoUrl',
+          'harasId', 'ownerId', 'sharedWithUids', 'name', 'breeder', 'horseOwner', 'book',
+          'registryNumber', 'breed', 'chip', 'coat', 'exam', 'alive', 'blocked',
+          'sex', 'birthDate', 'category', 'stall', 'status', 'photoUrl',
           'sireName', 'damName', 'paternalGrandsire', 'paternalGranddam',
           'maternalGrandsire', 'maternalGranddam', 'awards', 'forSale', 'salePrice',
           'weightKg', 'bodyScore', 'weightHistory', 'notes', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.harasId)
+        && isValidHorseProfileFields(data)
+      )
+        ? isValidHorseCore(data)
+        : false;
+    }
+
+    function isValidHorseCore(data) {
+      return isValidId(data.harasId)
         && isValidId(data.ownerId)
         && isValidUidList(data.sharedWithUids)
         && data.ownerId in data.sharedWithUids
@@ -138,9 +209,6 @@ service cloud.firestore {
         && data.sex in ['Garanhão', 'Égua', 'Castrado', 'Potro', 'Potra']
         && data.category in ['Matriz', 'Reprodutor', 'Competição', 'Passeio', 'Venda']
         && data.status in ['Ativo', 'Vendido', 'Falecido']
-        && (!('registryNumber' in data) || isValidString(data.registryNumber, 0, 60))
-        && (!('chip' in data) || isValidString(data.chip, 0, 40))
-        && (!('coat' in data) || isValidString(data.coat, 0, 50))
         && (!('birthDate' in data) || isValidString(data.birthDate, 0, 20))
         && (!('stall' in data) || isValidString(data.stall, 0, 40))
         && (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500))
@@ -159,6 +227,38 @@ service cloud.firestore {
         && (!('notes' in data) || isValidString(data.notes, 0, 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidHorseShareUpdate(harasId) {
+      let changedKeys = incoming().diff(existing()).affectedKeys();
+      return isHarasOwner(harasId)
+        && incoming().harasId == existing().harasId
+        && incoming().harasId == harasId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && changedKeys.hasAny(['sharedWithUids'])
+        && changedKeys.hasOnly(['sharedWithUids', 'updatedAt'])
+        && isValidHarasShareList(harasId, incoming().sharedWithUids)
+        && incoming().ownerId in incoming().sharedWithUids;
+    }
+
+    function isValidHorseDataUpdate(harasId) {
+      let changedKeys = incoming().diff(existing()).affectedKeys();
+      return isValidHorse(incoming())
+        && incoming().harasId == existing().harasId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isHarasMemberOrOwner(harasId, existing().ownerId)
+        && changedKeys.hasOnly([
+          'name', 'breeder', 'horseOwner', 'book', 'registryNumber', 'breed',
+          'chip', 'coat', 'exam', 'alive', 'blocked', 'sex', 'birthDate',
+          'category', 'stall', 'status', 'photoUrl', 'sireName', 'damName',
+          'paternalGrandsire', 'paternalGranddam', 'maternalGrandsire',
+          'maternalGranddam', 'awards', 'forSale', 'salePrice', 'weightKg',
+          'bodyScore', 'weightHistory', 'notes', 'updatedAt'
+        ]);
     }
 
     function isValidReproduction(data) {
@@ -331,8 +431,9 @@ service cloud.firestore {
       return data.keys().hasAll(['harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'kind', 'title', 'eventDate', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'harasId', 'ownerId', 'sharedWithUids', 'horseId', 'horseName', 'kind',
-          'title', 'trainer', 'eventDate', 'location', 'discipline', 'placement',
-          'travelCost', 'entryFee', 'progressScore', 'notes', 'createdAt', 'updatedAt'
+          'title', 'trainer', 'eventDate', 'periodStart', 'periodEnd', 'city', 'state',
+          'location', 'discipline', 'march', 'judgeCount', 'placement', 'travelCost',
+          'entryFee', 'progressScore', 'notes', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.harasId)
         && isValidId(data.ownerId)
@@ -343,8 +444,24 @@ service cloud.firestore {
         && isValidString(data.title, 1, 120)
         && isValidString(data.eventDate, 1, 20)
         && (!('trainer' in data) || isValidString(data.trainer, 0, 100))
+        && (!('periodStart' in data) || (
+          isValidString(data.periodStart, 10, 10)
+          && data.periodStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        ))
+        && (!('periodEnd' in data) || (
+          isValidString(data.periodEnd, 0, 10)
+          && (data.periodEnd == '' || (
+            data.periodEnd.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && (!('periodStart' in data) || data.periodEnd >= data.periodStart)
+          ))
+        ))
+        && (!('city' in data) || isValidString(data.city, 0, 100))
+        && (!('state' in data) || data.state == ''
+          || (isValidString(data.state, 2, 2) && data.state.matches('^[A-Z]{2}$')))
         && (!('location' in data) || isValidString(data.location, 0, 120))
         && (!('discipline' in data) || isValidString(data.discipline, 0, 80))
+        && (!('march' in data) || isValidString(data.march, 0, 100))
+        && (!('judgeCount' in data) || (data.judgeCount is int && data.judgeCount >= 1 && data.judgeCount <= 100))
         && (!('placement' in data) || isValidString(data.placement, 0, 80))
         && (!('travelCost' in data) || (data.travelCost is number && data.travelCost >= 0))
         && (!('entryFee' in data) || (data.entryFee is number && data.entryFee >= 0))
@@ -410,13 +527,26 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isVerified() && isValidId(harasId)
         && isValidHaras(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cnpjCpf', 'location', 'logoUrl', 'fixedCostPerHorse', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          (
+            existing().ownerId == request.auth.uid
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cnpjCpf', 'location', 'logoUrl', 'fixedCostPerHorse', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+            )
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+            && existing().memberUids.size() < 25
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && request.auth.uid in incoming().memberUids
+            && !(request.auth.uid in existing().memberUids)
+            && hasInviteJoin(harasId, getAfter(/databases/$(database)/documents/haras/$(harasId)/members/$(request.auth.uid)).data.inviteCode)
+          )
         );
       allow delete: if isVerified() && isValidId(harasId) && existing().ownerId == request.auth.uid;
 
@@ -431,8 +561,21 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasOwner(harasId)
-          && incoming().ownerId == request.auth.uid;
+          && (
+            (
+              isHarasOwner(harasId)
+              && incoming().ownerId == request.auth.uid
+              && !('inviteCode' in incoming())
+            )
+            || (
+              memberId == request.auth.uid
+              && incoming().uid == request.auth.uid
+              && incoming().ownerId == get(/databases/$(database)/documents/haras/$(harasId)).data.ownerId
+              && incoming().status == 'active'
+              && 'inviteCode' in incoming()
+              && hasInviteJoin(harasId, incoming().inviteCode)
+            )
+          );
         allow update: if isVerified() && isValidId(harasId) && isValidId(memberId)
           && isValidHarasMember(incoming())
           && existing().ownerId == request.auth.uid
@@ -443,37 +586,30 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(memberId)
-          && isHarasOwner(harasId) && existing().uid != existing().ownerId;
+          && isHarasOwner(harasId)
+          && existing().uid != existing().ownerId
+          && removesCurrentMember(harasId, existing().uid);
       }
 
       // Horses Subcollection
       match /horses/{horseId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(horseId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
+          && (resource == null || canReadSharedDoc(harasId, existing()));
         allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && isValidId(harasId)
+          && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(horseId)
           && isValidHorse(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isHarasMemberOrOwner(harasId, incoming().ownerId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(horseId)
-          && isValidHorse(incoming())
-          && incoming().harasId == existing().harasId
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
           && (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'registryNumber', 'breed', 'chip', 'coat', 'sex', 'birthDate',
-              'category', 'stall', 'status', 'photoUrl', 'sireName', 'damName',
-              'paternalGrandsire', 'paternalGranddam', 'maternalGrandsire',
-              'maternalGranddam', 'awards', 'forSale', 'salePrice', 'weightKg',
-              'bodyScore', 'weightHistory', 'notes', 'updatedAt'
-            ])
-            || incoming().diff(existing()).affectedKeys().hasOnly(['sharedWithUids', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasAny(['sharedWithUids'])
+              ? isValidHorseShareUpdate(harasId)
+              : isValidHorseDataUpdate(harasId)
           );
         allow delete: if isVerified() && isValidId(harasId) && isValidId(horseId)
           && isHarasMemberOrOwner(harasId, existing().ownerId);
@@ -482,11 +618,11 @@ service cloud.firestore {
       // Reproduction Subcollection
       match /reproduction/{recordId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(recordId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(recordId)
           && isValidReproduction(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -512,11 +648,11 @@ service cloud.firestore {
       // Health Subcollection
       match /health/{recordId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(recordId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(recordId)
           && isValidHealth(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -540,11 +676,11 @@ service cloud.firestore {
       // Recurring Health Reminders Subcollection
       match /health_reminders/{reminderId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(reminderId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(reminderId)
           && isValidHealthReminder(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -568,11 +704,11 @@ service cloud.firestore {
       // Documents & GTA Subcollection
       match /documents/{docId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(docId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(docId)
           && isValidDocument(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -597,11 +733,11 @@ service cloud.firestore {
       // Nutrition Plans Subcollection
       match /nutrition/{dietId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(dietId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(dietId)
           && isValidNutrition(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -625,11 +761,11 @@ service cloud.firestore {
       // Inventory Subcollection
       match /inventory/{itemId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(itemId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(itemId)
           && isValidInventory(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -652,11 +788,11 @@ service cloud.firestore {
       // Training & Competitions Subcollection
       match /training/{sessionId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(sessionId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(sessionId)
           && isValidTraining(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -670,7 +806,8 @@ service cloud.firestore {
           && isHarasMemberOrOwner(harasId, existing().ownerId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'horseId', 'horseName', 'kind', 'title', 'trainer', 'eventDate',
-            'location', 'discipline', 'placement', 'travelCost', 'entryFee',
+            'periodStart', 'periodEnd', 'city', 'state', 'location', 'discipline',
+            'march', 'judgeCount', 'placement', 'travelCost', 'entryFee',
             'progressScore', 'notes', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(sessionId)
@@ -680,11 +817,11 @@ service cloud.firestore {
       // Finance & Cost Centers Subcollection
       match /finance/{txId} {
         allow get: if isSignedIn() && isValidId(harasId) && isValidId(txId)
-          && (resource == null || existing().ownerId == request.auth.uid || request.auth.uid in existing().sharedWithUids);
-        allow list: if isSignedIn()
-          && request.auth.uid in resource.data.sharedWithUids;
+          && (resource == null || canReadSharedDoc(harasId, existing()));
+        allow list: if isValidId(harasId) && canReadSharedDoc(harasId, resource.data);
         allow create: if isVerified() && isValidId(harasId) && isValidId(txId)
           && isValidFinance(incoming())
+          && isValidHarasShareList(harasId, incoming().sharedWithUids)
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -704,6 +841,40 @@ service cloud.firestore {
         allow delete: if isVerified() && isValidId(harasId) && isValidId(txId)
           && isHarasMemberOrOwner(harasId, existing().ownerId);
       }
+    }
+
+    // Invite IDs are 256-bit random bearer tokens; only direct lookups are public.
+    match /teamInvites/{inviteCode} {
+      allow get: if isValidId(inviteCode);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(inviteCode)
+        && incoming().keys().hasAll(['harasId', 'ownerId', 'role', 'createdBy', 'createdAt', 'expiresAt'])
+        && incoming().keys().hasOnly(['harasId', 'ownerId', 'role', 'createdBy', 'createdAt', 'expiresAt'])
+        && isValidId(incoming().harasId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().role in ['Veterinario', 'Tratador', 'Financeiro']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().expiresAt is timestamp
+        && incoming().expiresAt > request.time
+        && isHarasOwner(incoming().harasId);
+      allow update: if isVerified()
+        && isValidId(inviteCode)
+        && !('usedAt' in existing())
+        && incoming().keys().hasAll(['harasId', 'ownerId', 'role', 'createdBy', 'createdAt', 'expiresAt', 'usedAt'])
+        && incoming().keys().hasOnly(['harasId', 'ownerId', 'role', 'createdBy', 'createdAt', 'expiresAt', 'usedAt'])
+        && incoming().harasId == existing().harasId
+        && incoming().ownerId == existing().ownerId
+        && incoming().role == existing().role
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAt == existing().expiresAt
+        && existing().expiresAt > request.time
+        && incoming().usedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['usedAt'])
+        && hasInviteJoin(existing().harasId, inviteCode);
+      allow delete: if false;
     }
   }
 }

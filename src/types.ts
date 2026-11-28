@@ -10,6 +10,7 @@ export type AppModuleId =
   | 'configuracoes';
 
 export type MemberRole = 'Proprietario' | 'Veterinario' | 'Tratador' | 'Financeiro';
+export type TeamInviteRole = Exclude<MemberRole, 'Proprietario'>;
 
 export interface UserProfile {
   uid: string;
@@ -40,6 +41,7 @@ export interface HarasMember {
   email: string;
   role: MemberRole;
   status: 'active' | 'invited';
+  inviteCode?: string;
 }
 
 export type HorseSex = 'Garanhão' | 'Égua' | 'Castrado' | 'Potro' | 'Potra';
@@ -57,10 +59,16 @@ export interface Horse {
   ownerId: string;
   sharedWithUids: string[];
   name: string;
+  breeder?: string;
+  horseOwner?: string;
+  book?: string;
   registryNumber?: string;
   breed: string;
   chip?: string;
   coat?: string;
+  exam?: string;
+  alive?: boolean;
+  blocked?: boolean;
   sex: HorseSex;
   birthDate?: string;
   category: HorseCategory;
@@ -240,8 +248,14 @@ export interface TrainingEvent {
   title: string;
   trainer?: string;
   eventDate: string;
+  periodStart?: string;
+  periodEnd?: string;
+  city?: string;
+  state?: string;
   location?: string;
   discipline?: string;
+  march?: string;
+  judgeCount?: number;
   placement?: string;
   travelCost?: number;
   entryFee?: number;

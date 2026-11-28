@@ -1,0 +1,35 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isHarasMember(harasId) {
+      let harasPath = /databases/(default)/documents/haras/$(harasId);
+      return request.auth != null
+        && firestore.exists(harasPath)
+        && (
+          firestore.get(harasPath).data.ownerId == request.auth.uid
+          || request.auth.uid in firestore.get(harasPath).data.memberUids
+        );
+    }
+
+    function isVerifiedHarasMember(harasId) {
+      return isHarasMember(harasId)
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAllowedFileUpload() {
+      return request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType in [
+          'application/pdf',
+          'image/jpeg',
+          'image/png',
+          'image/webp'
+        ];
+    }
+
+    match /haras/{harasId}/documents/{fileName} {
+      allow read: if isHarasMember(harasId);
+      allow create: if isVerifiedHarasMember(harasId) && isAllowedFileUpload();
+      allow update, delete: if false;
+    }
+  }
+}

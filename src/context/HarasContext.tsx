@@ -17,10 +17,13 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   deleteDoc,
   where,
+  arrayUnion,
+  Timestamp,
 } from 'firebase/firestore';
 import {
   auth,
@@ -53,6 +56,7 @@ import type {
   NutritionPlan,
   ReproductionRecord,
   TrainingEvent,
+  TeamInviteRole,
 } from '../types';
 
 interface HarasContextValue {
@@ -80,9 +84,11 @@ interface HarasContextValue {
   retryCloudSync: () => void;
   enterDemoMode: () => void;
   exitDemoMode: () => void;
-  loginWithGoogle: () => Promise<void>;
-  loginWithEmail: (email: string, pass: string) => Promise<void>;
-  registerWithEmail: (name: string, email: string, pass: string) => Promise<void>;
+  loginWithGoogle: (inviteCode?: string) => Promise<void>;
+  loginWithEmail: (email: string, pass: string, inviteCode?: string) => Promise<void>;
+  registerWithEmail: (name: string, email: string, pass: string, inviteCode?: string) => Promise<void>;
+  validateTeamInvite: (code: string) => Promise<TeamInvitePreview | null>;
+  createTeamInvite: (role: TeamInviteRole) => Promise<string>;
   resendVerificationEmail: () => Promise<void>;
   refreshAuthUser: () => Promise<boolean>;
   resetPassword: (email: string) => Promise<void>;
@@ -130,6 +136,32 @@ const THEME_STORAGE_KEY = 'equigestor_theme';
 const UI_MODE_STORAGE_KEY = 'equigestor_ui_mode';
 const ONBOARDING_STORAGE_KEY = 'equigestor_onboarding_done';
 const OFFLINE_QUEUE_KEY = 'equigestor_offline_queue_v1';
+const PENDING_TEAM_INVITE_KEY = 'equigestor_pending_team_invite';
+const TEAM_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface TeamInvitePreview {
+  harasId: string;
+  role: TeamInviteRole;
+  expiresAt: Date;
+}
+
+class TeamInviteError extends Error {}
+
+function isTeamInviteRole(value: unknown): value is TeamInviteRole {
+  return value === 'Veterinario' || value === 'Tratador' || value === 'Financeiro';
+}
+
+function makeTeamInviteCode(): string {
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Este navegador não oferece geração segura de convites.');
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = '';
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
 
 interface OfflineQueuedOp {
   opId: string;
@@ -378,14 +410,121 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const needsEmailVerification = Boolean(user && !user.emailVerified);
   const isAuthenticatedCloud = Boolean(user && user.emailVerified && !isDemoMode);
 
+  const validateTeamInvite = useCallback(async (code: string): Promise<TeamInvitePreview | null> => {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return null;
+    try {
+      const inviteSnap = await getDoc(doc(db, 'teamInvites', code));
+      if (!inviteSnap.exists()) return null;
+      const invite = inviteSnap.data();
+      if (
+        typeof invite.harasId !== 'string' ||
+        !isTeamInviteRole(invite.role) ||
+        !(invite.expiresAt instanceof Timestamp) ||
+        invite.expiresAt.toMillis() <= Date.now() ||
+        invite.usedAt
+      ) {
+        return null;
+      }
+      return {
+        harasId: invite.harasId,
+        role: invite.role,
+        expiresAt: invite.expiresAt.toDate(),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `teamInvites/${code}`);
+    }
+  }, []);
+
+  const redeemTeamInvite = useCallback(async (code: string, joiningUser: User): Promise<string> => {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
+      throw new TeamInviteError('O código do convite é inválido.');
+    }
+    if (!joiningUser.emailVerified) {
+      throw new TeamInviteError('Confirme seu e-mail antes de aceitar o convite.');
+    }
+    await joiningUser.getIdToken(true);
+    const inviteRef = doc(db, 'teamInvites', code);
+    try {
+      return await runTransaction(db, async (transaction) => {
+        const inviteSnap = await transaction.get(inviteRef);
+        if (!inviteSnap.exists()) {
+          throw new TeamInviteError('Este convite não existe ou já foi removido.');
+        }
+
+        const invite = inviteSnap.data();
+        const harasId = invite.harasId;
+        if (
+          typeof harasId !== 'string' ||
+          typeof invite.ownerId !== 'string' ||
+          !isTeamInviteRole(invite.role)
+        ) {
+          throw new TeamInviteError('Este convite é inválido.');
+        }
+
+        const harasRef = doc(db, 'haras', harasId);
+        const memberRef = doc(db, 'haras', harasId, 'members', joiningUser.uid);
+        const memberSnap = await transaction.get(memberRef);
+
+        if (memberSnap.exists()) return harasId;
+        if (invite.usedAt) {
+          throw new TeamInviteError('Este convite já foi utilizado.');
+        }
+        if (!(invite.expiresAt instanceof Timestamp) || invite.expiresAt.toMillis() <= Date.now()) {
+          throw new TeamInviteError('Este convite expirou. Peça um novo link ao proprietário do Haras.');
+        }
+        transaction.update(harasRef, {
+          memberUids: arrayUnion(joiningUser.uid),
+          updatedAt: serverTimestamp(),
+        });
+        transaction.set(memberRef, {
+          uid: joiningUser.uid,
+          harasId,
+          ownerId: invite.ownerId,
+          displayName: (joiningUser.displayName || 'Membro da equipe').trim().slice(0, 100),
+          email: (joiningUser.email || '').trim().slice(0, 160),
+          role: invite.role,
+          status: 'active',
+          inviteCode: code,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        transaction.update(inviteRef, {
+          usedAt: serverTimestamp(),
+        });
+        return harasId;
+      });
+    } catch (error) {
+      if (error instanceof TeamInviteError) throw error;
+      if ((error as { code?: string })?.code === 'permission-denied') {
+        throw new TeamInviteError(
+          'Não foi possível aceitar este convite. Ele pode ter sido usado, expirado ou o Haras pode ter atingido o limite de membros.'
+        );
+      }
+      handleFirestoreError(error, OperationType.WRITE, `teamInvites/${code}`);
+    }
+  }, []);
+
   // Create a clean, empty Haras profile in Firestore for new accounts (no demo pre-fill)
-  const seedUserHarasInFirestore = useCallback(async (u: User) => {
+  const seedUserHarasInFirestore = useCallback(async (u: User): Promise<string | null> => {
     const cleanUid = u.uid.replace(/[^a-zA-Z0-9_-]/g, '') || 'user';
     const defaultHarasId = `haras_${cleanUid.slice(0, 12)}`;
     const firstName = (u.displayName || '').trim().split(/\s+/)[0];
     const defaultHarasName = firstName ? `Haras ${firstName}` : 'Meu Haras';
     const ownerDisplayName = (u.displayName || 'Proprietário do Haras').slice(0, 100);
     const ownerEmail = (u.email || 'proprietario@haras.com.br').slice(0, 160);
+    const pendingInviteCode = sessionStorage.getItem(PENDING_TEAM_INVITE_KEY);
+    let acceptedHarasId: string | null = null;
+    if (pendingInviteCode) {
+      try {
+        acceptedHarasId = await redeemTeamInvite(pendingInviteCode, u);
+        sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+      } catch (error) {
+        if (error instanceof TeamInviteError) {
+          sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+        }
+        throw error;
+      }
+    }
 
     const userRef = doc(db, 'users', u.uid);
     try {
@@ -396,15 +535,22 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           displayName: ownerDisplayName,
           email: ownerEmail,
           photoUrl: (u.photoURL || '').slice(0, 500),
-          activeHarasId: defaultHarasId,
+          activeHarasId: acceptedHarasId || defaultHarasId,
           theme: themeRef.current,
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (acceptedHarasId && userSnap.data().activeHarasId !== acceptedHarasId) {
+        await updateDoc(userRef, {
+          activeHarasId: acceptedHarasId,
           updatedAt: serverTimestamp(),
         });
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${u.uid}`);
     }
+
+    if (acceptedHarasId) return acceptedHarasId;
 
     let existingHarasId: string | null = null;
     let existingOwnerId: string | null = null;
@@ -432,12 +578,12 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const membersCheck = await getDocs(
             query(collection(db, 'haras', existingHarasId, 'members'), where('ownerId', '==', u.uid))
           );
-          return;
+          return existingHarasId;
         } catch (error) {
           handleFirestoreError(error, OperationType.LIST, `haras/${existingHarasId}/members`);
         }
       } else {
-        return;
+        return existingHarasId;
       }
     } else {
       // 1. Commit empty parent Haras document FIRST so subcollection security rules succeed
@@ -475,7 +621,8 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `haras/${targetHarasId}/members/${u.uid}`);
     }
-  }, []);
+    return targetHarasId;
+  }, [redeemTeamInvite]);
 
   // Listen to user's Haras list when authenticated & verified
   useEffect(() => {
@@ -491,7 +638,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let cancelled = false;
 
     seedUserHarasInFirestore(user)
-      .then(() => {
+      .then((preferredHarasId) => {
         if (cancelled) return;
         const qHaras = query(
           collection(db, 'haras'),
@@ -506,7 +653,13 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }));
             if (list.length > 0) {
               setHarasList(list);
-              setActiveHarasId((curr) => (list.some((h) => h.id === curr) ? curr : list[0].id));
+              setActiveHarasId((curr) =>
+                preferredHarasId && list.some((h) => h.id === preferredHarasId)
+                  ? preferredHarasId
+                  : list.some((h) => h.id === curr)
+                    ? curr
+                    : list[0].id
+              );
               setCloudHarasLoaded(true);
               setCloudError(null);
             }
@@ -613,18 +766,59 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     clearCollectionsState();
   }, [clearCollectionsState]);
 
-  const loginWithGoogle = useCallback(async () => {
-    await signInWithPopup(auth, googleProvider);
+  const loginWithGoogle = useCallback(async (inviteCode?: string) => {
+    if (inviteCode) {
+      sessionStorage.setItem(PENDING_TEAM_INVITE_KEY, inviteCode);
+    } else {
+      sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+    }
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+      throw error;
+    }
   }, []);
 
-  const loginWithEmail = useCallback(async (email: string, pass: string) => {
-    await signInWithEmailAndPassword(auth, email, pass);
+  const loginWithEmail = useCallback(async (email: string, pass: string, inviteCode?: string) => {
+    if (inviteCode) {
+      sessionStorage.setItem(PENDING_TEAM_INVITE_KEY, inviteCode);
+    } else {
+      sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+    }
+    try {
+      await signInWithEmailAndPassword(auth, email, pass);
+    } catch (error) {
+      sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+      throw error;
+    }
   }, []);
 
-  const registerWithEmail = useCallback(async (name: string, email: string, pass: string) => {
-    const cred = await createUserWithEmailAndPassword(auth, email, pass);
+  const registerWithEmail = useCallback(async (
+    name: string,
+    email: string,
+    pass: string,
+    inviteCode?: string
+  ) => {
+    if (inviteCode) {
+      sessionStorage.setItem(PENDING_TEAM_INVITE_KEY, inviteCode);
+    } else {
+      sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+    }
+    let cred: Awaited<ReturnType<typeof createUserWithEmailAndPassword>>;
+    try {
+      cred = await createUserWithEmailAndPassword(auth, email, pass);
+    } catch (error) {
+      sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
+      throw error;
+    }
     if (name.trim()) {
       await updateProfile(cred.user, { displayName: name.trim() });
+    }
+    if (inviteCode) {
+      sessionStorage.setItem(PENDING_TEAM_INVITE_KEY, inviteCode);
+    } else {
+      sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
     }
     localStorage.removeItem(ONBOARDING_STORAGE_KEY);
     setOnboardingOpen(true);
@@ -640,6 +834,9 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const refreshAuthUser = useCallback(async () => {
     if (!auth.currentUser) return false;
     await auth.currentUser.reload();
+    if (auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true);
+    }
     setUser(auth.currentUser);
     setAuthTick((t) => t + 1);
     return auth.currentUser.emailVerified;
@@ -651,6 +848,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const logout = useCallback(async () => {
     localStorage.removeItem('equigestor_demo_active');
+    sessionStorage.removeItem(PENDING_TEAM_INVITE_KEY);
     setIsDemoMode(false);
     clearCollectionsState();
     await signOut(auth);
@@ -665,6 +863,40 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       throw new Error('Sincronização inicial com a nuvem em andamento. Tente novamente em instantes.');
     }
   }, [isAuthenticatedCloud, cloudError, cloudHarasLoaded, activeHaras.id]);
+
+  const createTeamInvite = useCallback(async (role: TeamInviteRole): Promise<string> => {
+    if (!isAuthenticatedCloud || !user) {
+      throw new TeamInviteError('Entre com a conta proprietária do Haras para gerar convites.');
+    }
+    if (activeHaras.ownerId !== user.uid) {
+      throw new TeamInviteError('Somente o proprietário do Haras pode gerar convites.');
+    }
+    ensureCloudReady();
+
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const code = makeTeamInviteCode();
+        const inviteRef = doc(db, 'teamInvites', code);
+        const created = await runTransaction(db, async (transaction) => {
+          const currentInvite = await transaction.get(inviteRef);
+          if (currentInvite.exists()) return false;
+          transaction.set(inviteRef, {
+            harasId: activeHaras.id,
+            ownerId: activeHaras.ownerId,
+            role,
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+            expiresAt: Timestamp.fromMillis(Date.now() + TEAM_INVITE_TTL_MS),
+          });
+          return true;
+        });
+        if (created) return code;
+      }
+      throw new Error('Não foi possível gerar um código de convite único.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'teamInvites');
+    }
+  }, [activeHaras.id, activeHaras.ownerId, ensureCloudReady, isAuthenticatedCloud, user]);
 
   // Generic subcollection saver
   const saveSubDoc = useCallback(
@@ -993,7 +1225,33 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ensureCloudReady();
 
       try {
-        await deleteDoc(doc(db, 'haras', activeHaras.id, 'members', memberId));
+        const memberRef = doc(db, 'haras', activeHaras.id, 'members', memberId);
+        const harasRef = doc(db, 'haras', activeHaras.id);
+        await runTransaction(db, async (transaction) => {
+          const [memberSnap, harasSnap] = await Promise.all([
+            transaction.get(memberRef),
+            transaction.get(harasRef),
+          ]);
+          if (!memberSnap.exists() || !harasSnap.exists()) {
+            throw new Error('Membro ou Haras não encontrado.');
+          }
+
+          const memberUid = memberSnap.data().uid;
+          const memberUids = harasSnap.data().memberUids;
+          if (
+            typeof memberUid !== 'string' ||
+            memberUid === activeHaras.ownerId ||
+            !Array.isArray(memberUids)
+          ) {
+            throw new Error('Não foi possível validar a associação do membro.');
+          }
+
+          transaction.delete(memberRef);
+          transaction.update(harasRef, {
+            memberUids: memberUids.filter((uid: unknown) => uid !== memberUid),
+            updatedAt: serverTimestamp(),
+          });
+        });
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `haras/${activeHaras.id}/members/${memberId}`);
       }
@@ -1186,6 +1444,8 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         loginWithGoogle,
         loginWithEmail,
         registerWithEmail,
+        validateTeamInvite,
+        createTeamInvite,
         resendVerificationEmail,
         refreshAuthUser,
         resetPassword,

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Mail,
   Lock,
@@ -11,6 +11,7 @@ import {
   Sun,
   Moon,
   Compass,
+  Loader2,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { HARAS_CREST_URL, HERO_BANNER_URL } from '../data/seedData';
@@ -38,12 +39,18 @@ export const AuthView: React.FC = () => {
     resendVerificationEmail,
     refreshAuthUser,
     logout,
+    validateTeamInvite,
     user,
     theme,
     toggleTheme,
   } = useHaras();
 
   const [tab, setTab] = useState<AuthTab>('login');
+  const [inviteCode] = useState(() => new URLSearchParams(window.location.search).get('invite')?.trim() || '');
+  const [inviteStatus, setInviteStatus] = useState<'none' | 'loading' | 'valid' | 'invalid' | 'error'>(
+    inviteCode ? 'loading' : 'none'
+  );
+  const [inviteRole, setInviteRole] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -51,6 +58,29 @@ export const AuthView: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!inviteCode) return;
+    let cancelled = false;
+    void validateTeamInvite(inviteCode)
+      .then((invite) => {
+        if (cancelled) return;
+        if (!invite) {
+          setInviteStatus('invalid');
+          return;
+        }
+        setInviteRole(invite.role);
+        setInviteStatus('valid');
+        setTab('register');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setInviteStatus('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inviteCode, validateTeamInvite]);
 
   const pwScore = useMemo(() => getPasswordStrength(password), [password]);
   const pwLabels = ['Muito fraca', 'Fraca', 'Razoável', 'Forte', 'Excelente'];
@@ -86,15 +116,24 @@ export const AuthView: React.FC = () => {
     setBusy(true);
     try {
       if (tab === 'login') {
-        await loginWithEmail(email.trim(), password);
+        await loginWithEmail(email.trim(), password, inviteStatus === 'valid' ? inviteCode : undefined);
       } else if (tab === 'register') {
         if (pwScore < 2) {
           setErrorMsg('Escolha uma senha mais forte (mínimo 8 caracteres, letras maiúsculas ou números).');
           setBusy(false);
           return;
         }
-        await registerWithEmail(name, email.trim(), password);
-        setInfoMsg('Conta criada! Enviamos um link de confirmação para o seu e-mail.');
+        await registerWithEmail(
+          name,
+          email.trim(),
+          password,
+          inviteStatus === 'valid' ? inviteCode : undefined
+        );
+        setInfoMsg(
+          inviteStatus === 'valid'
+            ? 'Conta criada! Confirme seu e-mail para concluir a entrada na equipe.'
+            : 'Conta criada! Enviamos um link de confirmação para o seu e-mail.'
+        );
       } else {
         await resetPassword(email.trim());
         setInfoMsg('Enviamos as instruções de redefinição de senha para o seu e-mail.');
@@ -110,7 +149,7 @@ export const AuthView: React.FC = () => {
     setErrorMsg(null);
     setBusy(true);
     try {
-      await loginWithGoogle();
+      await loginWithGoogle(inviteStatus === 'valid' ? inviteCode : undefined);
     } catch (err) {
       setErrorMsg(mapFirebaseAuthError(err));
     } finally {
@@ -190,7 +229,10 @@ export const AuthView: React.FC = () => {
               </div>
               <h2 className="mt-4 text-xl font-bold">Confirme seu e-mail</h2>
               <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-                Enviamos um link de verificação para <strong>{user.email}</strong>. Confirme sua caixa de entrada para liberar a sincronização em nuvem.
+                Enviamos um link de verificação para <strong>{user.email}</strong>.{' '}
+                {inviteStatus === 'valid'
+                  ? 'Confirme sua caixa de entrada para concluir sua entrada na equipe.'
+                  : 'Confirme sua caixa de entrada para liberar a sincronização em nuvem.'}
               </p>
 
               {infoMsg && (
@@ -237,7 +279,8 @@ export const AuthView: React.FC = () => {
                 <div>
                   <h2 className="text-2xl font-bold tracking-tight">
                     {tab === 'login' && 'Acessar o Haras'}
-                    {tab === 'register' && 'Criar Conta do Haras'}
+                    {tab === 'register' &&
+                      (inviteStatus === 'valid' ? 'Criar Conta para a Equipe' : 'Criar Conta do Haras')}
                     {tab === 'reset' && 'Recuperar Senha'}
                   </h2>
                   <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
@@ -279,6 +322,46 @@ export const AuthView: React.FC = () => {
                   Cadastrar-se
                 </button>
               </div>
+
+              {inviteCode && (
+                <div
+                  role={inviteStatus === 'invalid' || inviteStatus === 'error' ? 'alert' : 'status'}
+                  className={`mt-4 rounded-xl border p-3 text-xs ${
+                    inviteStatus === 'invalid' || inviteStatus === 'error'
+                      ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
+                      : 'border-[#D4A373]/40 bg-[#D4A373]/10 text-[#1B4332] dark:text-[#D4A373]'
+                  }`}
+                >
+                  {inviteStatus === 'loading' && (
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Verificando convite...
+                    </span>
+                  )}
+                  {inviteStatus === 'valid' && (
+                    <div className="space-y-2">
+                      <p>
+                        Convite válido para a equipe do Haras. Papel: <strong>{inviteRole}</strong>. Ao entrar ou criar a conta, ela será vinculada após a confirmação do e-mail.
+                      </p>
+                      <label className="block text-[11px] font-semibold">
+                        Código do convite
+                        <input
+                          type="text"
+                          readOnly
+                          value={inviteCode}
+                          className="mt-1 w-full min-h-[36px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0D1411] px-2.5 font-mono text-[10px]"
+                        />
+                      </label>
+                    </div>
+                  )}
+                  {inviteStatus === 'invalid' && (
+                    <span>Este convite é inválido, expirou ou já foi utilizado. Peça um novo link ao proprietário.</span>
+                  )}
+                  {inviteStatus === 'error' && (
+                    <span>Não foi possível verificar o convite. Verifique sua conexão e abra o link novamente.</span>
+                  )}
+                </div>
+              )}
 
               {tab !== 'reset' && (
                 <>
@@ -424,7 +507,10 @@ export const AuthView: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={busy}
+                  disabled={
+                    busy ||
+                    (Boolean(inviteCode) && inviteStatus !== 'valid' && tab !== 'login')
+                  }
                   className="w-full min-h-[46px] rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 transition-opacity disabled:opacity-60"
                 >
                   <span>

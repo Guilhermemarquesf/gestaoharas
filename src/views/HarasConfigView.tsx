@@ -8,7 +8,8 @@ import {
   RotateCcw,
   Sun,
   Moon,
-  Share2,
+  ClipboardCopy,
+  Link2,
   Info,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
@@ -26,8 +27,10 @@ export const HarasConfigView: React.FC = () => {
     createHaras,
     members,
     addMember,
+    createTeamInvite,
     updateMemberRole,
     removeMember,
+    user,
     theme,
     toggleTheme,
     isDemoMode,
@@ -44,6 +47,10 @@ export const HarasConfigView: React.FC = () => {
   const [savingProfile, setSavingProfile] = useState(false);
   const [creatingHaras, setCreatingHaras] = useState(false);
   const [addingMember, setAddingMember] = useState(false);
+  const [inviteRole, setInviteRole] = useState<Exclude<MemberRole, 'Proprietario'>>('Veterinario');
+  const [creatingTeamInvite, setCreatingTeamInvite] = useState(false);
+  const [teamInviteLink, setTeamInviteLink] = useState('');
+  const canCreateTeamInvite = !isDemoMode && user?.uid === activeHaras.ownerId;
 
   useEffect(() => {
     setName(activeHaras.name);
@@ -123,6 +130,38 @@ export const HarasConfigView: React.FC = () => {
       notify(parseFriendlyFirestoreError(err), 'error');
     } finally {
       setAddingMember(false);
+    }
+  };
+
+  const handleCreateTeamInvite = async () => {
+    setCreatingTeamInvite(true);
+    try {
+      const code = await createTeamInvite(inviteRole);
+      const url = new URL(window.location.href);
+      url.search = '';
+      url.hash = '';
+      url.searchParams.set('invite', code);
+      const link = url.toString();
+      setTeamInviteLink(link);
+      try {
+        await navigator.clipboard.writeText(link);
+        notify('Link de convite copiado. Ele expira em 7 dias e só pode ser usado uma vez.');
+      } catch {
+        notify('Link gerado, mas não foi possível copiá-lo. Copie o endereço exibido abaixo.', 'error');
+      }
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setCreatingTeamInvite(false);
+    }
+  };
+
+  const handleCopyTeamInvite = async () => {
+    try {
+      await navigator.clipboard.writeText(teamInviteLink);
+      notify('Link de convite copiado.');
+    } catch {
+      notify('Não foi possível copiar o link neste navegador.', 'error');
     }
   };
 
@@ -315,9 +354,64 @@ export const HarasConfigView: React.FC = () => {
           <div className="space-y-0.5">
             <p className="font-semibold">Como funciona o convite da equipe:</p>
             <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed">
-              O sistema não envia e-mails automáticos. Para que o convidado acesse, clique no botão <strong>"Copiar Convite"</strong> e envie a mensagem para ele (via WhatsApp ou e-mail). Ao entrar no aplicativo e fazer login com o e-mail cadastrado, ele terá acesso ao Haras.
+              O sistema não envia e-mails automáticos. Gere um link individual acima e envie ao convidado pelo WhatsApp ou e-mail. Ele confirma o e-mail pelo link para entrar no Haras; o convite expira em 7 dias e só pode ser usado uma vez.
             </p>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-[#D4A373]/40 bg-[#D4A373]/10 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Link2 className="w-4 h-4 text-[#1B4332] dark:text-[#D4A373]" />
+            <h3 className="text-sm font-bold">Convite para a equipe</h3>
+          </div>
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            Gere um link individual de uso único, válido por 7 dias. O membro confirma o e-mail para entrar no Haras.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <select
+              aria-label="Papel do membro convidado"
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value as Exclude<MemberRole, 'Proprietario'>)}
+              className="min-h-[40px] flex-1 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0D1411] px-3 text-xs font-semibold"
+            >
+              <option value="Veterinario">Veterinário</option>
+              <option value="Tratador">Tratador / Peão</option>
+              <option value="Financeiro">Financeiro</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleCreateTeamInvite}
+              disabled={!canCreateTeamInvite || creatingTeamInvite}
+              className="min-h-[40px] px-4 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <ClipboardCopy className="w-4 h-4" />
+              {creatingTeamInvite ? 'Gerando...' : 'Gerar link e copiar'}
+            </button>
+          </div>
+          {!canCreateTeamInvite && (
+            <p className="text-xs text-neutral-500">
+              Apenas o proprietário do Haras pode gerar convites na nuvem.
+            </p>
+          )}
+          {teamInviteLink && (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="url"
+                readOnly
+                aria-label="Link do convite"
+                value={teamInviteLink}
+                className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0D1411] px-3 text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleCopyTeamInvite}
+                className="min-h-[40px] px-3 rounded-xl border border-neutral-200 dark:border-neutral-700 text-xs font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <ClipboardCopy className="w-4 h-4" />
+                Copiar novamente
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl">
@@ -347,22 +441,6 @@ export const HarasConfigView: React.FC = () => {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {isPending && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const appUrl = window.location.origin;
-                        const shareText = `Olá ${m.displayName}! Você foi convidado para acessar e gerenciar o ${activeHaras.name} no EquiGestor Haras como ${m.role}. Acesse pelo link: ${appUrl}`;
-                        navigator.clipboard.writeText(shareText);
-                        notify('Mensagem com o link do convite copiada!');
-                      }}
-                      title="Copiar convite para enviar via WhatsApp ou mensagem"
-                      className="min-h-[36px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                    >
-                      <Share2 className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#D4A373]" />
-                      <span>Copiar Convite</span>
-                    </button>
-                  )}
                   <select
                     value={m.role}
                     disabled={isOwnerRow}
