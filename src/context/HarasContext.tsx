@@ -9,6 +9,7 @@ import {
   sendPasswordResetEmail,
   updateProfile,
   signOut,
+  sendSignInLinkToEmail,
 } from 'firebase/auth';
 import {
   collection,
@@ -89,6 +90,8 @@ interface HarasContextValue {
   registerWithEmail: (name: string, email: string, pass: string, inviteCode?: string) => Promise<void>;
   validateTeamInvite: (code: string) => Promise<TeamInvitePreview | null>;
   createTeamInvite: (role: TeamInviteRole) => Promise<string>;
+  sendTeamInviteEmail: (email: string, role: TeamInviteRole) => Promise<string>;
+  deleteOrLeaveHaras: (harasId: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshAuthUser: () => Promise<boolean>;
   resetPassword: (email: string) => Promise<void>;
@@ -898,6 +901,66 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeHaras.id, activeHaras.ownerId, ensureCloudReady, isAuthenticatedCloud, user]);
 
+  const sendTeamInviteEmail = useCallback(async (email: string, role: TeamInviteRole): Promise<string> => {
+    const code = await createTeamInvite(role);
+    const actionCodeSettings = {
+      url: `${window.location.origin}/?invite=${code}`,
+      handleCodeInApp: true,
+    };
+    await sendSignInLinkToEmail(auth, email.trim(), actionCodeSettings);
+    return code;
+  }, [createTeamInvite]);
+
+  const deleteOrLeaveHaras = useCallback(async (harasId: string) => {
+    const targetHaras = harasList.find((h) => h.id === harasId);
+    if (!targetHaras) return;
+    const isOwner = targetHaras.ownerId === user?.uid;
+
+    if (!isAuthenticatedCloud) {
+      if (isOwner && harasList.length <= 1) {
+        throw new Error('Você não pode excluir o único Haras ativo.');
+      }
+      setHarasList((prev) => prev.filter((h) => h.id !== harasId));
+      if (activeHaras.id === harasId) {
+        const remaining = harasList.filter((h) => h.id !== harasId);
+        if (remaining.length > 0) setActiveHarasId(remaining[0].id);
+      }
+      return;
+    }
+
+    ensureCloudReady();
+
+    try {
+      if (isOwner) {
+        if (harasList.length <= 1) {
+          throw new Error('Você não pode excluir seu único Haras. Crie outra unidade antes de excluir esta.');
+        }
+        await deleteDoc(doc(db, 'haras', harasId));
+      } else {
+        const memberRef = doc(db, 'haras', harasId, 'members', user!.uid);
+        const harasRef = doc(db, 'haras', harasId);
+        await runTransaction(db, async (transaction) => {
+          const harasSnap = await transaction.get(harasRef);
+          if (!harasSnap.exists()) return;
+          const memberUids = harasSnap.data().memberUids || [];
+          transaction.delete(memberRef);
+          transaction.update(harasRef, {
+            memberUids: memberUids.filter((uid: unknown) => uid !== user!.uid),
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+
+      const remaining = harasList.filter((h) => h.id !== harasId);
+      setHarasList(remaining);
+      if (activeHaras.id === harasId && remaining.length > 0) {
+        setActiveHarasId(remaining[0].id);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `haras/${harasId}`);
+    }
+  }, [harasList, user?.uid, isAuthenticatedCloud, ensureCloudReady, activeHaras.id]);
+
   // Generic subcollection saver
   const saveSubDoc = useCallback(
     async <T extends { id: string; harasId: string; ownerId: string; sharedWithUids: string[] }>(
@@ -1446,6 +1509,8 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         registerWithEmail,
         validateTeamInvite,
         createTeamInvite,
+        sendTeamInviteEmail,
+        deleteOrLeaveHaras,
         resendVerificationEmail,
         refreshAuthUser,
         resetPassword,

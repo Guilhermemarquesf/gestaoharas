@@ -250,7 +250,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isHarasMemberOrOwner(harasId, existing().ownerId)
+        && isCurrentHarasMember(harasId)
         && changedKeys.hasOnly([
           'name', 'breeder', 'horseOwner', 'book', 'registryNumber', 'breed',
           'chip', 'coat', 'exam', 'alive', 'blocked', 'sex', 'birthDate',
@@ -547,6 +547,13 @@ service cloud.firestore {
             && !(request.auth.uid in existing().memberUids)
             && hasInviteJoin(harasId, getAfter(/databases/$(database)/documents/haras/$(harasId)/members/$(request.auth.uid)).data.inviteCode)
           )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+            && request.auth.uid in existing().memberUids
+            && !(request.auth.uid in incoming().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() - 1
+            && existing().ownerId != request.auth.uid
+          )
         );
       allow delete: if isVerified() && isValidId(harasId) && existing().ownerId == request.auth.uid;
 
@@ -586,9 +593,10 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(memberId)
-          && isHarasOwner(harasId)
-          && existing().uid != existing().ownerId
-          && removesCurrentMember(harasId, existing().uid);
+          && (
+            (isHarasOwner(harasId) && existing().uid != existing().ownerId && removesCurrentMember(harasId, existing().uid))
+            || (existing().uid == request.auth.uid && removesCurrentMember(harasId, existing().uid))
+          );
       }
 
       // Horses Subcollection
@@ -604,7 +612,7 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(horseId)
           && (
             incoming().diff(existing()).affectedKeys().hasAny(['sharedWithUids'])
@@ -612,7 +620,7 @@ service cloud.firestore {
               : isValidHorseDataUpdate(harasId)
           );
         allow delete: if isVerified() && isValidId(harasId) && isValidId(horseId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Reproduction Subcollection
@@ -626,14 +634,14 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(recordId)
           && isValidReproduction(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'recordType', 'mareId', 'mareName', 'stallionId', 'stallionName',
             'recipientMareName', 'method', 'eventDate', 'follicleSizeMm',
@@ -642,7 +650,7 @@ service cloud.firestore {
             'notes', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(recordId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Health Subcollection
@@ -656,21 +664,21 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(recordId)
           && isValidHealth(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'horseId', 'horseName', 'category', 'title', 'activeIngredient',
             'professionalName', 'eventDate', 'nextDueDate', 'withdrawalDays',
             'cost', 'status', 'notes', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(recordId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Recurring Health Reminders Subcollection
@@ -684,21 +692,21 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(reminderId)
           && isValidHealthReminder(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'category', 'horseId', 'horseName', 'frequencyDays',
             'frequencyLabel', 'notifyTime', 'nextTriggerDate', 'active',
             'lastNotifiedAt', 'notes', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(reminderId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Documents & GTA Subcollection
@@ -712,14 +720,14 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(docId)
           && isValidDocument(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'horseId', 'horseName', 'docType', 'title', 'gtaNumber',
             'movementDirection', 'issueDate', 'expiryDate', 'origin',
@@ -727,7 +735,7 @@ service cloud.firestore {
             'notes', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(docId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Nutrition Plans Subcollection
@@ -741,21 +749,21 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(dietId)
           && isValidNutrition(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'horseId', 'horseName', 'stall', 'feedType', 'feedKgPerDay',
             'hayType', 'hayKgPerDay', 'supplements', 'feedingTimes',
             'medicationAlert', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(dietId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Inventory Subcollection
@@ -769,20 +777,20 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(itemId)
           && isValidInventory(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'category', 'unit', 'quantity', 'minQuantity',
             'dailyConsumption', 'unitCost', 'supplier', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(itemId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Training & Competitions Subcollection
@@ -796,14 +804,14 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(sessionId)
           && isValidTraining(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'horseId', 'horseName', 'kind', 'title', 'trainer', 'eventDate',
             'periodStart', 'periodEnd', 'city', 'state', 'location', 'discipline',
@@ -811,7 +819,7 @@ service cloud.firestore {
             'progressScore', 'notes', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(sessionId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
 
       // Finance & Cost Centers Subcollection
@@ -825,21 +833,21 @@ service cloud.firestore {
           && incoming().harasId == harasId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, incoming().ownerId);
+          && isCurrentHarasMember(harasId);
         allow update: if isVerified() && isValidId(harasId) && isValidId(txId)
           && isValidFinance(incoming())
           && incoming().harasId == existing().harasId
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isHarasMemberOrOwner(harasId, existing().ownerId)
+          && isCurrentHarasMember(harasId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'txType', 'category', 'description', 'amount', 'dueDate', 'paid',
             'horseId', 'horseName', 'installmentInfo', 'counterparty', 'notes',
             'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(harasId) && isValidId(txId)
-          && isHarasMemberOrOwner(harasId, existing().ownerId);
+          && isCurrentHarasMember(harasId);
       }
     }
 

@@ -11,6 +11,7 @@ import {
   ClipboardCopy,
   Link2,
   Info,
+  Mail,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { HARAS_CREST_URL } from '../data/seedData';
@@ -28,6 +29,8 @@ export const HarasConfigView: React.FC = () => {
     members,
     addMember,
     createTeamInvite,
+    sendTeamInviteEmail,
+    deleteOrLeaveHaras,
     updateMemberRole,
     removeMember,
     user,
@@ -50,6 +53,8 @@ export const HarasConfigView: React.FC = () => {
   const [inviteRole, setInviteRole] = useState<Exclude<MemberRole, 'Proprietario'>>('Veterinario');
   const [creatingTeamInvite, setCreatingTeamInvite] = useState(false);
   const [teamInviteLink, setTeamInviteLink] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [sendingInviteEmail, setSendingInviteEmail] = useState(false);
   const canCreateTeamInvite = !isDemoMode && user?.uid === activeHaras.ownerId;
 
   useEffect(() => {
@@ -162,6 +167,23 @@ export const HarasConfigView: React.FC = () => {
       notify('Link de convite copiado.');
     } catch {
       notify('Não foi possível copiar o link neste navegador.', 'error');
+    }
+  };
+
+  const handleSendTeamInviteEmail = async () => {
+    if (!inviteEmail.trim()) {
+      notify('Informe o e-mail do convidado.', 'error');
+      return;
+    }
+    setSendingInviteEmail(true);
+    try {
+      await sendTeamInviteEmail(inviteEmail.trim(), inviteRole);
+      setInviteEmail('');
+      notify('Convite enviado por e-mail! (Atenção: o plano gratuito Spark do Firebase permite até 5 e-mails/dia e exige o provedor Email Link ativado no Console).');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSendingInviteEmail(false);
     }
   };
 
@@ -283,33 +305,59 @@ export const HarasConfigView: React.FC = () => {
           </div>
 
           <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl">
-            {harasList.map((h) => (
-              <div key={h.id} className="p-3.5 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold">{h.name}</p>
-                  <p className="text-xs text-neutral-500">{h.location || 'Sem localização'}</p>
+            {harasList.map((h) => {
+              const isOwner = h.ownerId === user?.uid;
+              return (
+                <div key={h.id} className="p-3.5 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold">{h.name}</p>
+                    <p className="text-xs text-neutral-500">{h.location || 'Sem localização'}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {h.id === activeHaras.id ? (
+                      <span className="text-xs font-semibold text-[#1B4332] dark:text-[#D4A373]">
+                        Ativo
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveHarasId(h.id);
+                          setName(h.name);
+                          setCnpjCpf(h.cnpjCpf || '');
+                          setLocation(h.location || '');
+                          setFixedCost(String(h.fixedCostPerHorse));
+                        }}
+                        className="text-xs font-semibold underline"
+                      >
+                        Selecionar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title={isOwner ? 'Excluir Haras' : 'Sair do Haras'}
+                      onClick={async () => {
+                        const msg = isOwner
+                          ? `Tem certeza que deseja excluir o haras "${h.name}"? Todos os registros serão apagados.`
+                          : `Deseja sair do haras "${h.name}"?`;
+                        if (window.confirm(msg)) {
+                          try {
+                            await deleteOrLeaveHaras(h.id);
+                            notify(isOwner ? 'Haras excluído com sucesso.' : 'Você saiu do Haras.');
+                          } catch (err) {
+                            notify(parseFriendlyFirestoreError(err), 'error');
+                          }
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-neutral-600 dark:text-neutral-300 hover:text-red-600 hover:border-red-500/40 inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{isOwner ? 'Excluir Haras' : 'Sair do Haras'}</span>
+                    </button>
+                  </div>
                 </div>
-                {h.id === activeHaras.id ? (
-                  <span className="text-xs font-semibold text-[#1B4332] dark:text-[#D4A373]">
-                    Ativo
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveHarasId(h.id);
-                      setName(h.name);
-                      setCnpjCpf(h.cnpjCpf || '');
-                      setLocation(h.location || '');
-                      setFixedCost(String(h.fixedCostPerHorse));
-                    }}
-                    className="text-xs font-semibold underline"
-                  >
-                    Selecionar
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <form onSubmit={handleCreateHaras} className="pt-2 space-y-2.5 text-xs">
@@ -412,6 +460,31 @@ export const HarasConfigView: React.FC = () => {
               </button>
             </div>
           )}
+
+          <div className="pt-3 border-t border-[#D4A373]/20 space-y-2">
+            <p className="text-xs font-semibold">Enviar convite diretamente por e-mail:</p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="email"
+                placeholder="E-mail do convidado"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                className="min-h-[40px] flex-1 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0D1411] px-3 text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleSendTeamInviteEmail}
+                disabled={!canCreateTeamInvite || sendingInviteEmail}
+                className="min-h-[40px] px-4 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Mail className="w-4 h-4" />
+                {sendingInviteEmail ? 'Enviando...' : 'Enviar por E-mail'}
+              </button>
+            </div>
+            <p className="text-[10px] text-neutral-500">
+              Nota: O Firebase envia até 5 e-mails/dia no plano Spark (gratuito). Certifique-se de que o provedor "Email Link" e os domínios autorizados estejam habilitados no Console do Firebase.
+            </p>
+          </div>
         </div>
 
         <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl">
