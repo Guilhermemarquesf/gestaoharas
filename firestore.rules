@@ -93,8 +93,7 @@ service cloud.firestore {
 
     function canReadSharedDoc(harasId, data) {
       return isSignedIn()
-        && isCurrentHarasMember(harasId)
-        && (request.auth.uid in data.sharedWithUids || isHarasOwner(harasId));
+        && isCurrentHarasMember(harasId);
     }
 
     function hasInviteJoin(harasId, inviteCode) {

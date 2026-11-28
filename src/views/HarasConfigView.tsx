@@ -482,7 +482,7 @@ export const HarasConfigView: React.FC = () => {
               </button>
             </div>
             <p className="text-[10px] text-neutral-500">
-              Nota: O Firebase envia até 5 e-mails/dia no plano Spark (gratuito). Certifique-se de que o provedor "Email Link" e os domínios autorizados estejam habilitados no Console do Firebase.
+              Nota: O e-mail automático (no-reply) do Firebase pode ser configurado em português no Console do Firebase (Authentication → Templates → Link de e-mail), definindo o nome do remetente como "Gestão Aras Pro 2026" e o assunto informando sobre a entrada na plataforma. Limite de 5 e-mails/dia no plano Spark gratuito.
             </p>
           </div>
         </div>

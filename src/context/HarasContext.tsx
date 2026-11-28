@@ -716,7 +716,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : query(collection(db, 'haras', hId, subName), where('uid', '==', user.uid))
         : query(
             collection(db, 'haras', hId, subName),
-            where('sharedWithUids', 'array-contains', user.uid)
+            where('harasId', '==', hId)
           );
       return onSnapshot(
         qSub,
