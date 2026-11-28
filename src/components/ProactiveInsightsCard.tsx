@@ -154,20 +154,12 @@ export const ProactiveInsightsCard: React.FC<ProactiveInsightsCardProps> = ({ on
         const topCat = sortedCats[0];
         if (topCat) {
           const sharePct = Math.round((topCat[1] / totalExpenses) * 100);
-          // Compare against historical average expense baseline (R$ 11.075 across Jul-Out)
-          const baselineAvg = 11075;
-          const totalDeltaPct = Math.round(((totalExpenses - baselineAvg) / baselineAvg) * 100);
-          const deltaText =
-            totalDeltaPct > 0
-              ? `Gastos totais subiram ${totalDeltaPct}% frente à média anterior (${formatBRL(totalExpenses)}).`
-              : `Gastos totais ficaram ${Math.abs(totalDeltaPct)}% abaixo da média anterior (${formatBRL(totalExpenses)}).`;
-
           cards.push({
             id: 'finance_top_cat',
             categoryLabel: 'Financeiro · Atenção aos gastos',
             tone: sharePct >= 40 ? 'warning' : 'neutral',
             headline: `"${topCat[0]}" concentra ${sharePct}% das saídas (${formatBRL(topCat[1])})`,
-            detail: deltaText,
+            detail: `Total acumulado de ${formatBRL(totalExpenses)} em despesas registradas até o momento.`,
             ctaLabel: 'Abrir financeiro',
             onAction: () => onNavigate('financeiro'),
             icon: TrendingUp,

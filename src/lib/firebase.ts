@@ -84,10 +84,44 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
+export function parseFriendlyFirestoreError(error: unknown): string {
+  let rawMessage = error instanceof Error ? error.message : String(error);
+  try {
+    const parsed = JSON.parse(rawMessage) as { error?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      rawMessage = parsed.error;
+    }
+  } catch {
+    // not JSON
+  }
+
+  const lower = rawMessage.toLowerCase();
+  if (
+    lower.includes('missing or insufficient permissions') ||
+    lower.includes('permission-denied') ||
+    lower.includes('permission_denied')
+  ) {
+    return 'Sem permissão no Firestore do projeto Firebase configurado. Publique as regras (firestore.rules) no Console do Firebase ou use o Modo Demonstração.';
+  }
+  if (lower.includes('no document to update') || lower.includes('not-found')) {
+    return 'Registro não encontrado no banco. Atualize a página ou tente salvar novamente.';
+  }
+  if (lower.includes('unauthenticated')) {
+    return 'Sua sessão expirou. Faça login novamente para salvar.';
+  }
+  if (lower.includes('the client is offline') || lower.includes('unavailable')) {
+    return 'Sem conexão com a nuvem no momento. Verifique sua internet ou tente novamente.';
+  }
+  return rawMessage || 'Não foi possível concluir a operação no banco.';
+}
+
 export function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
     if (v !== undefined && v !== null) {
+      if (typeof v === 'number' && !Number.isFinite(v)) {
+        continue;
+      }
       clean[k] = v;
     }
   }

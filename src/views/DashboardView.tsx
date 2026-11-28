@@ -106,16 +106,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [horses, reproduction, health, finance, inventory]);
 
-  const cashflowChartData = useMemo(
-    () => [
-      { month: 'Jul', receitas: 14200, despesas: 9800 },
-      { month: 'Ago', receitas: 28500, despesas: 11200 },
-      { month: 'Set', receitas: 16400, despesas: 10900 },
-      { month: 'Out', receitas: 21000, despesas: 12400 },
-      { month: 'Nov', receitas: stats.revenues, despesas: stats.expenses },
-    ],
-    [stats.revenues, stats.expenses]
-  );
+  const cashflowChartData = useMemo(() => {
+    if (finance.length === 0) return [];
+    const byMonth: Record<string, { ym: string; month: string; receitas: number; despesas: number }> = {};
+    const monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    finance.forEach((tx) => {
+      const ym = tx.dueDate ? tx.dueDate.slice(0, 7) : '0000-00';
+      if (!byMonth[ym]) {
+        const mIdx = Number(ym.slice(5, 7)) - 1;
+        const label = mIdx >= 0 && mIdx < 12 ? `${monthNames[mIdx]}/${ym.slice(2, 4)}` : ym;
+        byMonth[ym] = { ym, month: label, receitas: 0, despesas: 0 };
+      }
+      if (tx.txType === 'Receita') byMonth[ym].receitas += tx.amount;
+      else byMonth[ym].despesas += tx.amount;
+    });
+    return Object.values(byMonth)
+      .sort((a, b) => a.ym.localeCompare(b.ym))
+      .slice(-6);
+  }, [finance]);
 
   const herdCategoryData = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -372,49 +380,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
               <div className="h-[240px] w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={cashflowChartData} margin={{ top: 8, right: 10, left: -10, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#1B4332" stopOpacity={0.35} />
-                        <stop offset="95%" stopColor="#1B4332" stopOpacity={0} />
-                      </linearGradient>
-                      <linearGradient id="expGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#D4A373" stopOpacity={0.35} />
-                        <stop offset="95%" stopColor="#D4A373" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.15} />
-                    <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip
-                      formatter={(value) => formatBRL(Number(value ?? 0))}
-                      contentStyle={{
-                        borderRadius: '12px',
-                        border: '1px solid rgba(0,0,0,0.08)',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="receitas"
-                      name="Entrou"
-                      stroke="#1B4332"
-                      strokeWidth={2}
-                      fillOpacity={1}
-                      fill="url(#revGrad)"
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="despesas"
-                      name="Saiu"
-                      stroke="#D4A373"
-                      strokeWidth={2}
-                      fillOpacity={1}
-                      fill="url(#expGrad)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+                {cashflowChartData.length === 0 ? (
+                  <div className="h-full flex items-center justify-center text-center px-4 text-xs text-neutral-500 dark:text-neutral-400">
+                    Nenhum lançamento financeiro cadastrado ainda. Registre entradas ou saídas para visualizar o gráfico.
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={cashflowChartData} margin={{ top: 8, right: 10, left: -10, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#1B4332" stopOpacity={0.35} />
+                          <stop offset="95%" stopColor="#1B4332" stopOpacity={0} />
+                        </linearGradient>
+                        <linearGradient id="expGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#D4A373" stopOpacity={0.35} />
+                          <stop offset="95%" stopColor="#D4A373" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.15} />
+                      <XAxis dataKey="month" tick={{ fontSize: 12 }} />
+                      <YAxis tick={{ fontSize: 11 }} />
+                      <Tooltip
+                        formatter={(value) => formatBRL(Number(value ?? 0))}
+                        contentStyle={{
+                          borderRadius: '12px',
+                          border: '1px solid rgba(0,0,0,0.08)',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="receitas"
+                        name="Entrou"
+                        stroke="#1B4332"
+                        strokeWidth={2}
+                        fillOpacity={1}
+                        fill="url(#revGrad)"
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="despesas"
+                        name="Saiu"
+                        stroke="#D4A373"
+                        strokeWidth={2}
+                        fillOpacity={1}
+                        fill="url(#expGrad)"
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                )}
               </div>
             </div>
 
@@ -424,21 +438,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Animais ativos por categoria
               </p>
               <div className="h-[240px] w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={herdCategoryData} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.15} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: '12px',
-                        border: '1px solid rgba(0,0,0,0.08)',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Bar dataKey="total" name="Animais" fill="#1B4332" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                {herdCategoryData.length === 0 ? (
+                  <div className="h-full flex items-center justify-center text-center px-4 text-xs text-neutral-500 dark:text-neutral-400">
+                    Nenhum cavalo cadastrado no plantel ainda.
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={herdCategoryData} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.15} />
+                      <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                      <Tooltip
+                        contentStyle={{
+                          borderRadius: '12px',
+                          border: '1px solid rgba(0,0,0,0.08)',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Bar dataKey="total" name="Animais" fill="#1B4332" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
               </div>
             </div>
           </div>
@@ -505,19 +525,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
           <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-            {training.slice(0, 4).map((ev) => (
-              <div key={ev.id} className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  <Calendar className="w-4 h-4 text-[#1B4332] dark:text-[#D4A373] mt-0.5 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{ev.horseName} · {ev.title}</p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums truncate">
-                      {ev.eventDate} · {ev.kind} · {ev.trainer || 'Equipe Técnica'}
-                    </p>
+            {training.length === 0 ? (
+              <p className="text-sm text-neutral-500 py-4">
+                Nenhum treino ou competição agendado ainda.
+              </p>
+            ) : (
+              training.slice(0, 4).map((ev) => (
+                <div key={ev.id} className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Calendar className="w-4 h-4 text-[#1B4332] dark:text-[#D4A373] mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{ev.horseName} · {ev.title}</p>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums truncate">
+                        {ev.eventDate} · {ev.kind} · {ev.trainer || 'Equipe Técnica'}
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

@@ -26,7 +26,9 @@ import {
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { HORSE_IMAGES } from '../data/seedData';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { exportHorseSalePdf } from '../utils/pdfExport';
+import { openWhatsAppText } from '../utils/whatsapp';
 import type { Horse, HorseCategory, HorseSex, HorseStatus, WeightPoint } from '../types';
 
 function buildFallbackWeightHistory(horse: Horse): WeightPoint[] {
@@ -97,6 +99,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const [form, setForm] = useState(EMPTY_FORM);
   const [awardsText, setAwardsText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (initialSelectedHorseId) {
@@ -184,6 +187,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       salePrice: horse.salePrice,
       weightKg: horse.weightKg,
       bodyScore: horse.bodyScore,
+      weightHistory: horse.weightHistory,
       notes: horse.notes || '',
     });
     setAwardsText((horse.awards || []).join('\n'));
@@ -204,9 +208,15 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         ...form,
         id: editingId,
         awards,
-        salePrice: form.salePrice ? Number(form.salePrice) : undefined,
-        weightKg: form.weightKg ? Number(form.weightKg) : undefined,
-        bodyScore: form.bodyScore ? Number(form.bodyScore) : undefined,
+        salePrice: form.salePrice !== undefined && form.salePrice !== null && String(form.salePrice) !== ''
+          ? Number(form.salePrice)
+          : undefined,
+        weightKg: form.weightKg !== undefined && form.weightKg !== null && String(form.weightKg) !== ''
+          ? Number(form.weightKg)
+          : undefined,
+        bodyScore: form.bodyScore !== undefined && form.bodyScore !== null && String(form.bodyScore) !== ''
+          ? Number(form.bodyScore)
+          : undefined,
       });
 
       setFormOpen(false);
@@ -214,6 +224,8 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       if (selectedHorseId && selectedHorseId === savedId) {
         setSelectedHorseId(savedId);
       }
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
     } finally {
       setSaving(false);
     }
@@ -235,13 +247,17 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         ? [...baseHistory.slice(0, -1), { month: currMonth, weightKg: val }]
         : [...baseHistory.slice(-5), { month: currMonth, weightKg: val }];
 
-    await saveHorse({
-      ...selectedHorse,
-      weightKg: val,
-      weightHistory: updatedHistory,
-    });
-    setNewWeightInput('');
-    notify(`Pesagem de ${val} kg registrada para ${selectedHorse.name}.`);
+    try {
+      await saveHorse({
+        ...selectedHorse,
+        weightKg: val,
+        weightHistory: updatedHistory,
+      });
+      setNewWeightInput('');
+      notify(`Pesagem de ${val} kg registrada para ${selectedHorse.name}.`);
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    }
   };
 
   const handleWhatsAppShare = (horse: Horse) => {
@@ -265,8 +281,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       .filter(Boolean)
       .join('\n');
 
-    const url = `https://wa.me/?text=${encodeURIComponent(lines)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openWhatsAppText(lines);
   };
 
   return (
@@ -810,15 +825,23 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
               <div className="pt-4 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
                 <button
                   type="button"
+                  disabled={deleting}
                   onClick={async () => {
-                    await deleteHorse(selectedHorse.id);
-                    setSelectedHorseId(null);
-                    notify('Animal removido do plantel.');
+                    setDeleting(true);
+                    try {
+                      await deleteHorse(selectedHorse.id);
+                      setSelectedHorseId(null);
+                      notify('Animal removido do plantel.');
+                    } catch (err) {
+                      notify(parseFriendlyFirestoreError(err), 'error');
+                    } finally {
+                      setDeleting(false);
+                    }
                   }}
-                  className="text-xs font-semibold text-red-600 dark:text-red-400 inline-flex items-center gap-1.5 hover:underline"
+                  className="text-xs font-semibold text-red-600 dark:text-red-400 inline-flex items-center gap-1.5 hover:underline disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
-                  <span>Excluir Animal</span>
+                  <span>{deleting ? 'Excluindo...' : 'Excluir Animal'}</span>
                 </button>
                 <button
                   type="button"

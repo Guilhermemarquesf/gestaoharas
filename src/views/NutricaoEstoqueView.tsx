@@ -12,6 +12,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { sendInventoryRestockWhatsApp } from '../utils/whatsapp';
 import type { InventoryCategory } from '../types';
 
@@ -52,45 +53,64 @@ export const NutricaoEstoqueView: React.FC = () => {
   const [invMin, setInvMin] = useState('200');
   const [invDaily, setInvDaily] = useState('20');
   const [invSupplier, setInvSupplier] = useState('');
+  const [savingDiet, setSavingDiet] = useState(false);
+  const [savingInv, setSavingInv] = useState(false);
 
   const handleSaveDiet = async (e: React.FormEvent) => {
     e.preventDefault();
     const h = horses.find((item) => item.id === horseId) || horses[0];
-    if (!h) return;
-    await saveNutrition({
-      horseId: h.id,
-      horseName: h.name,
-      stall: stall.trim() || h.stall || 'Baia',
-      feedType: feedType.trim(),
-      feedKgPerDay: Number(feedKgPerDay) || 0,
-      hayType: hayType.trim() || undefined,
-      hayKgPerDay: hayKgPerDay ? Number(hayKgPerDay) : undefined,
-      supplements: supplements.trim() || undefined,
-      feedingTimes: feedingTimes.trim() || undefined,
-      medicationAlert: medicationAlert.trim() || undefined,
-    });
-    setDietModal(false);
-    setFeedType('');
-    setSupplements('');
-    setMedicationAlert('');
-    notify('Dieta de baia salva.');
+    if (!h) {
+      notify('Cadastre ao menos um cavalo no Plantel antes de criar uma dieta.', 'error');
+      return;
+    }
+    setSavingDiet(true);
+    try {
+      await saveNutrition({
+        horseId: h.id,
+        horseName: h.name,
+        stall: stall.trim() || h.stall || 'Baia',
+        feedType: feedType.trim(),
+        feedKgPerDay: Number(feedKgPerDay) || 0,
+        hayType: hayType.trim() || undefined,
+        hayKgPerDay: hayKgPerDay ? Number(hayKgPerDay) : undefined,
+        supplements: supplements.trim() || undefined,
+        feedingTimes: feedingTimes.trim() || undefined,
+        medicationAlert: medicationAlert.trim() || undefined,
+      });
+      setDietModal(false);
+      setFeedType('');
+      setSupplements('');
+      setMedicationAlert('');
+      notify('Dieta de baia salva.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSavingDiet(false);
+    }
   };
 
   const handleSaveInv = async (e: React.FormEvent) => {
     e.preventDefault();
-    await saveInventory({
-      name: invName.trim(),
-      category: invCategory,
-      unit: invUnit.trim() || 'un',
-      quantity: Number(invQty) || 0,
-      minQuantity: Number(invMin) || 0,
-      dailyConsumption: invDaily ? Number(invDaily) : undefined,
-      supplier: invSupplier.trim() || undefined,
-    });
-    setInvModal(false);
-    setInvName('');
-    setInvSupplier('');
-    notify('Item adicionado ao almoxarifado.');
+    setSavingInv(true);
+    try {
+      await saveInventory({
+        name: invName.trim(),
+        category: invCategory,
+        unit: invUnit.trim() || 'un',
+        quantity: Number(invQty) || 0,
+        minQuantity: Number(invMin) || 0,
+        dailyConsumption: invDaily ? Number(invDaily) : undefined,
+        supplier: invSupplier.trim() || undefined,
+      });
+      setInvModal(false);
+      setInvName('');
+      setInvSupplier('');
+      notify('Item adicionado ao almoxarifado.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSavingInv(false);
+    }
   };
 
   return (
@@ -153,6 +173,11 @@ export const NutricaoEstoqueView: React.FC = () => {
       </div>
 
       {tab === 'dietas' ? (
+        nutrition.length === 0 ? (
+          <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+            Nenhuma dieta de baia cadastrada ainda. Clique em &ldquo;Nova Dieta de Baia&rdquo; para criar.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {nutrition.map((plan) => (
             <div
@@ -215,7 +240,14 @@ export const NutricaoEstoqueView: React.FC = () => {
               <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => deleteNutrition(plan.id)}
+                  onClick={async () => {
+                    try {
+                      await deleteNutrition(plan.id);
+                      notify('Dieta removida.');
+                    } catch (err) {
+                      notify(parseFriendlyFirestoreError(err), 'error');
+                    }
+                  }}
                   className="text-xs text-neutral-400 hover:text-red-600 inline-flex items-center gap-1"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -225,9 +257,15 @@ export const NutricaoEstoqueView: React.FC = () => {
             </div>
           ))}
         </div>
+        )
       ) : (
         <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] divide-y divide-neutral-100 dark:divide-neutral-800">
-          {inventory.map((item) => {
+          {inventory.length === 0 ? (
+            <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+              Nenhum item cadastrado no almoxarifado ainda. Clique em &ldquo;Novo Item no Estoque&rdquo; para começar.
+            </div>
+          ) : (
+          inventory.map((item) => {
             const isLow = item.quantity <= item.minQuantity;
             const daysLeft =
               item.dailyConsumption && item.dailyConsumption > 0
@@ -287,11 +325,15 @@ export const NutricaoEstoqueView: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await saveInventory({
-                        ...item,
-                        quantity: Math.max(0, item.quantity - (item.dailyConsumption || 1)),
-                      });
-                      notify(`Baixa diária registrada em ${item.name}.`);
+                      try {
+                        await saveInventory({
+                          ...item,
+                          quantity: Math.max(0, item.quantity - (item.dailyConsumption || 1)),
+                        });
+                        notify(`Baixa diária registrada em ${item.name}.`);
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
                     }}
                     className="min-h-[36px] px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap"
                   >
@@ -300,11 +342,15 @@ export const NutricaoEstoqueView: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await saveInventory({
-                        ...item,
-                        quantity: item.quantity + (item.minQuantity || 10),
-                      });
-                      notify(`Reposição registrada em ${item.name}.`);
+                      try {
+                        await saveInventory({
+                          ...item,
+                          quantity: item.quantity + (item.minQuantity || 10),
+                        });
+                        notify(`Reposição registrada em ${item.name}.`);
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
                     }}
                     className="min-h-[36px] px-3 rounded-lg bg-[#1B4332]/10 dark:bg-[#D4A373]/15 text-[#1B4332] dark:text-[#D4A373] text-xs font-semibold whitespace-nowrap"
                   >
@@ -312,7 +358,14 @@ export const NutricaoEstoqueView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => deleteInventory(item.id)}
+                    onClick={async () => {
+                      try {
+                        await deleteInventory(item.id);
+                        notify('Item removido do almoxarifado.');
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
+                    }}
                     aria-label="Excluir item"
                     className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600"
                   >
@@ -321,7 +374,8 @@ export const NutricaoEstoqueView: React.FC = () => {
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
       )}
 
@@ -513,9 +567,10 @@ export const NutricaoEstoqueView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+                  disabled={savingDiet}
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-60"
                 >
-                  Salvar Dieta
+                  {savingDiet ? 'Salvando...' : 'Salvar Dieta'}
                 </button>
               </div>
             </form>
@@ -631,9 +686,10 @@ export const NutricaoEstoqueView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+                  disabled={savingInv}
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-60"
                 >
-                  Salvar Item
+                  {savingInv ? 'Salvando...' : 'Salvar Item'}
                 </button>
               </div>
             </form>

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { ScenarioSimulator } from '../components/ScenarioSimulator';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { sendFinanceWhatsApp } from '../utils/whatsapp';
 import { exportFinancialPdf } from '../utils/pdfExport';
 
@@ -61,6 +62,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
   const [horseId, setHorseId] = useState('');
   const [installmentInfo, setInstallmentInfo] = useState('');
   const [counterparty, setCounterparty] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const totals = useMemo(() => {
     const receitas = finance
@@ -114,25 +116,32 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const matchedHorse = horses.find((h) => h.id === horseId);
-    await saveFinance({
-      txType,
-      category: category.trim(),
-      description: description.trim(),
-      amount: Number(amount) || 0,
-      dueDate,
-      paid,
-      horseId: matchedHorse?.id,
-      horseName: matchedHorse?.name,
-      installmentInfo: installmentInfo.trim() || undefined,
-      counterparty: counterparty.trim() || undefined,
-    });
-    setModalOpen(false);
-    setDescription('');
-    setAmount('');
-    setInstallmentInfo('');
-    setCounterparty('');
-    notify('Lançamento financeiro salvo.');
+    setSaving(true);
+    try {
+      const matchedHorse = horses.find((h) => h.id === horseId);
+      await saveFinance({
+        txType,
+        category: category.trim(),
+        description: description.trim(),
+        amount: Number(amount) || 0,
+        dueDate,
+        paid,
+        horseId: matchedHorse?.id,
+        horseName: matchedHorse?.name,
+        installmentInfo: installmentInfo.trim() || undefined,
+        counterparty: counterparty.trim() || undefined,
+      });
+      setModalOpen(false);
+      setDescription('');
+      setAmount('');
+      setInstallmentInfo('');
+      setCounterparty('');
+      notify('Lançamento financeiro salvo.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -255,7 +264,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
 
       {tab === 'fluxo' ? (
         <div className="space-y-6 min-w-0">
-          {uiMode === 'complete' && (
+          {uiMode === 'complete' && chartData.length > 0 && (
             <div className="min-w-0 overflow-hidden rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-5">
               <h2 className="text-sm font-bold mb-1">Para onde vai o dinheiro</h2>
               <p className="text-[11px] text-neutral-400 mb-4">Distribuição por categoria</p>
@@ -292,13 +301,20 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                 </button>
               </div>
             )}
-            {finance
-              .filter(
+            {(() => {
+              const filteredTx = finance.filter(
                 (tx) =>
                   !categoryFilter ||
                   (tx.txType === 'Despesa' && tx.category === categoryFilter)
-              )
-              .map((tx) => (
+              );
+              if (filteredTx.length === 0) {
+                return (
+                  <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                    Nenhum lançamento financeiro registrado ainda. Clique em &ldquo;Novo Lançamento&rdquo; para começar.
+                  </div>
+                );
+              }
+              return filteredTx.map((tx) => (
               <div
                 key={tx.id}
                 className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -360,7 +376,14 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => saveFinance({ ...tx, paid: !tx.paid })}
+                    onClick={async () => {
+                      try {
+                        await saveFinance({ ...tx, paid: !tx.paid });
+                        notify(tx.paid ? 'Lançamento reaberto.' : 'Lançamento marcado como pago.');
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
+                    }}
                     className={`min-h-[32px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 ${
                       tx.paid
                         ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
@@ -373,7 +396,14 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => deleteFinance(tx.id)}
+                    onClick={async () => {
+                      try {
+                        await deleteFinance(tx.id);
+                        notify('Lançamento removido.');
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
+                    }}
                     aria-label="Excluir lançamento"
                     className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600"
                   >
@@ -381,7 +411,8 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                   </button>
                 </div>
               </div>
-            ))}
+            ));
+            })()}
           </div>
 
           {/* Interactive What-If Scenario Simulator preview CTA */}
@@ -570,9 +601,10 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+                  disabled={saving}
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-60"
                 >
-                  Salvar Lançamento
+                  {saving ? 'Salvando...' : 'Salvar Lançamento'}
                 </button>
               </div>
             </form>

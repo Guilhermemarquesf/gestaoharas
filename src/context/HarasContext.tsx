@@ -21,7 +21,6 @@ import {
   updateDoc,
   deleteDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -29,11 +28,12 @@ import {
   googleProvider,
   handleFirestoreError,
   OperationType,
+  parseFriendlyFirestoreError,
   serverTimestamp,
   stripUndefined,
   testConnection,
 } from '../lib/firebase';
-import { createSeedBundle } from '../data/seedData';
+import { createSeedBundle, HARAS_CREST_URL } from '../data/seedData';
 import {
   addDaysToIsoDate,
   getBrowserNotificationPermission,
@@ -76,6 +76,8 @@ interface HarasContextValue {
   training: TrainingEvent[];
   finance: FinancialTransaction[];
   loadingData: boolean;
+  cloudError: string | null;
+  retryCloudSync: () => void;
   enterDemoMode: () => void;
   exitDemoMode: () => void;
   loginWithGoogle: () => Promise<void>;
@@ -110,7 +112,8 @@ interface HarasContextValue {
   deleteFinance: (id: string) => Promise<void>;
   resetDemoData: () => void;
   toastMessage: string | null;
-  notify: (msg: string) => void;
+  toastType: 'success' | 'error';
+  notify: (msg: string, type?: 'success' | 'error') => void;
   uiMode: 'simple' | 'complete';
   setUiMode: (mode: 'simple' | 'complete') => void;
   onboardingOpen: boolean;
@@ -178,7 +181,15 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   themeRef.current = theme;
 
   const [, setAuthTick] = useState(0);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudSyncTick, setCloudSyncTick] = useState(0);
+  const retryCloudSync = useCallback(() => {
+    setCloudError(null);
+    setCloudSyncTick((t) => t + 1);
+  }, []);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('success');
   const toastTimerRef = React.useRef<number | null>(null);
 
   const [uiMode, setUiModeState] = useState<'simple' | 'complete'>(() => {
@@ -197,14 +208,15 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedOp[]>(() => readOfflineQueue());
   const [syncingOffline, setSyncingOffline] = useState(false);
 
-  const notify = useCallback((msg: string) => {
+  const notify = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
+    setToastType(type);
     setToastMessage(msg);
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
-    }, 3200);
+    }, type === 'error' ? 5000 : 3200);
   }, []);
 
   useEffect(() => {
@@ -235,28 +247,92 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const initialBundle = loadDemoBundle();
+  const hasStoredDemo = localStorage.getItem('equigestor_demo_active') === '1';
 
-  const [harasList, setHarasList] = useState<Haras[]>([initialBundle.haras]);
-  const [activeHarasId, setActiveHarasId] = useState<string>(initialBundle.haras.id);
-  const [cloudHarasLoaded, setCloudHarasLoaded] = useState(false);
-  const [members, setMembers] = useState<HarasMember[]>(initialBundle.members);
-  const [horses, setHorses] = useState<Horse[]>(initialBundle.horses);
-  const [reproduction, setReproduction] = useState<ReproductionRecord[]>(initialBundle.reproduction);
-  const [health, setHealth] = useState<HealthRecord[]>(initialBundle.health);
-  const [healthReminders, setHealthReminders] = useState<HealthReminder[]>(
-    () => initialBundle.healthReminders || createSeedBundle().healthReminders
+  const [harasList, setHarasList] = useState<Haras[]>(() =>
+    hasStoredDemo
+      ? [initialBundle.haras]
+      : [
+          {
+            id: 'haras_loading',
+            name: 'Meu Haras',
+            cnpjCpf: '',
+            location: '',
+            logoUrl: HARAS_CREST_URL,
+            ownerId: '',
+            memberUids: [],
+            fixedCostPerHorse: 0,
+          },
+        ]
   );
-  const [documents, setDocuments] = useState<DocumentRecord[]>(initialBundle.documents);
-  const [nutrition, setNutrition] = useState<NutritionPlan[]>(initialBundle.nutrition);
-  const [inventory, setInventory] = useState<InventoryItem[]>(initialBundle.inventory);
-  const [training, setTraining] = useState<TrainingEvent[]>(initialBundle.training);
-  const [finance, setFinance] = useState<FinancialTransaction[]>(initialBundle.finance);
+  const [activeHarasId, setActiveHarasId] = useState<string>(() =>
+    hasStoredDemo ? initialBundle.haras.id : 'haras_loading'
+  );
+  const [cloudHarasLoaded, setCloudHarasLoaded] = useState(false);
+  const [members, setMembers] = useState<HarasMember[]>(() =>
+    hasStoredDemo ? initialBundle.members : []
+  );
+  const [horses, setHorses] = useState<Horse[]>(() =>
+    hasStoredDemo ? initialBundle.horses : []
+  );
+  const [reproduction, setReproduction] = useState<ReproductionRecord[]>(() =>
+    hasStoredDemo ? initialBundle.reproduction : []
+  );
+  const [health, setHealth] = useState<HealthRecord[]>(() =>
+    hasStoredDemo ? initialBundle.health : []
+  );
+  const [healthReminders, setHealthReminders] = useState<HealthReminder[]>(() =>
+    hasStoredDemo ? initialBundle.healthReminders || createSeedBundle().healthReminders : []
+  );
+  const [documents, setDocuments] = useState<DocumentRecord[]>(() =>
+    hasStoredDemo ? initialBundle.documents : []
+  );
+  const [nutrition, setNutrition] = useState<NutritionPlan[]>(() =>
+    hasStoredDemo ? initialBundle.nutrition : []
+  );
+  const [inventory, setInventory] = useState<InventoryItem[]>(() =>
+    hasStoredDemo ? initialBundle.inventory : []
+  );
+  const [training, setTraining] = useState<TrainingEvent[]>(() =>
+    hasStoredDemo ? initialBundle.training : []
+  );
+  const [finance, setFinance] = useState<FinancialTransaction[]>(() =>
+    hasStoredDemo ? initialBundle.finance : []
+  );
 
   const activeHaras = harasList.find((h) => h.id === activeHarasId) || harasList[0] || initialBundle.haras;
 
-  // Persist demo changes to localStorage
+  const applyDemoBundleToState = useCallback((bundle: ReturnType<typeof createSeedBundle>) => {
+    setHarasList([bundle.haras]);
+    setActiveHarasId(bundle.haras.id);
+    setMembers(bundle.members);
+    setHorses(bundle.horses);
+    setReproduction(bundle.reproduction);
+    setHealth(bundle.health);
+    setHealthReminders(bundle.healthReminders);
+    setDocuments(bundle.documents);
+    setNutrition(bundle.nutrition);
+    setInventory(bundle.inventory);
+    setTraining(bundle.training);
+    setFinance(bundle.finance);
+  }, []);
+
+  const clearCollectionsState = useCallback(() => {
+    setMembers([]);
+    setHorses([]);
+    setReproduction([]);
+    setHealth([]);
+    setHealthReminders([]);
+    setDocuments([]);
+    setNutrition([]);
+    setInventory([]);
+    setTraining([]);
+    setFinance([]);
+  }, []);
+
+  // Persist demo changes to localStorage only while actively in Demo Mode
   useEffect(() => {
-    if (isDemoMode || !user) {
+    if (isDemoMode) {
       const payload = {
         haras: activeHaras,
         members,
@@ -276,7 +352,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // ignore storage quota errors
       }
     }
-  }, [isDemoMode, user, activeHaras, members, horses, reproduction, health, healthReminders, documents, nutrition, inventory, training, finance]);
+  }, [isDemoMode, activeHaras, members, horses, reproduction, health, healthReminders, documents, nutrition, inventory, training, finance]);
 
   useEffect(() => {
     testConnection();
@@ -286,19 +362,24 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (firebaseUser) {
         setIsDemoMode(false);
         localStorage.removeItem('equigestor_demo_active');
+        clearCollectionsState();
       }
       setAuthReady(true);
     });
     return () => unsub();
-  }, []);
+  }, [clearCollectionsState]);
 
   const needsEmailVerification = Boolean(user && !user.emailVerified);
   const isAuthenticatedCloud = Boolean(user && user.emailVerified && !isDemoMode);
 
-  // Seed user's first Haras in Firestore if none exists (and heal partial subcollection seed if needed)
+  // Create a clean, empty Haras profile in Firestore for new accounts (no demo pre-fill)
   const seedUserHarasInFirestore = useCallback(async (u: User) => {
     const cleanUid = u.uid.replace(/[^a-zA-Z0-9_-]/g, '') || 'user';
     const defaultHarasId = `haras_${cleanUid.slice(0, 12)}`;
+    const firstName = (u.displayName || '').trim().split(/\s+/)[0];
+    const defaultHarasName = firstName ? `Haras ${firstName}` : 'Meu Haras';
+    const ownerDisplayName = (u.displayName || 'Proprietário do Haras').slice(0, 100);
+    const ownerEmail = (u.email || 'proprietario@haras.com.br').slice(0, 160);
 
     const userRef = doc(db, 'users', u.uid);
     try {
@@ -306,8 +387,8 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!userSnap.exists()) {
         await setDoc(userRef, {
           uid: u.uid,
-          displayName: (u.displayName || 'Proprietário').slice(0, 100),
-          email: (u.email || 'user@haras.com').slice(0, 160),
+          displayName: ownerDisplayName,
+          email: ownerEmail,
           photoUrl: (u.photoURL || '').slice(0, 500),
           activeHarasId: defaultHarasId,
           theme: themeRef.current,
@@ -337,15 +418,9 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const targetHarasId = existingHarasId || defaultHarasId;
-    const bundle = createSeedBundle(
-      targetHarasId,
-      u.uid,
-      u.email || 'proprietario@haras.com.br',
-      u.displayName || 'Proprietário do Haras'
-    );
 
     if (existingHarasId) {
-      // Heal partial seed only if owner has 0 member docs yet (owner cannot remove self)
+      // Ensure owner's own member document exists (required by RBAC rules)
       if (existingOwnerId === u.uid) {
         try {
           const membersCheck = await getDocs(
@@ -361,12 +436,17 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
     } else {
-      // 1. Commit parent Haras document FIRST so subcollection security rules (exists/get) succeed
+      // 1. Commit empty parent Haras document FIRST so subcollection security rules succeed
       const harasRef = doc(db, 'haras', targetHarasId);
       try {
-        const { id: _hid, ...harasFields } = bundle.haras;
         await setDoc(harasRef, {
-          ...stripUndefined(harasFields),
+          name: defaultHarasName,
+          cnpjCpf: '',
+          location: '',
+          logoUrl: HARAS_CREST_URL,
+          ownerId: u.uid,
+          memberUids: [u.uid],
+          fixedCostPerHorse: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -375,42 +455,33 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-    // 2. Now commit all subcollection seed records in a batch
+    // 2. Commit ONLY the owner member document so the account starts completely clean/empty
     try {
-      const batch = writeBatch(db);
-      const addSubItems = <T extends { id: string }>(subName: string, items: T[]) => {
-        for (const item of items) {
-          const { id, ...fields } = item;
-          batch.set(doc(db, 'haras', targetHarasId, subName, id), {
-            ...stripUndefined(fields as Record<string, unknown>),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      };
-
-      addSubItems('members', bundle.members.slice(0, 1));
-      addSubItems('horses', bundle.horses);
-      addSubItems('reproduction', bundle.reproduction);
-      addSubItems('health', bundle.health);
-      addSubItems('health_reminders', bundle.healthReminders);
-      addSubItems('documents', bundle.documents);
-      addSubItems('nutrition', bundle.nutrition);
-      addSubItems('inventory', bundle.inventory);
-      addSubItems('training', bundle.training);
-      addSubItems('finance', bundle.finance);
-
-      await batch.commit();
+      await setDoc(doc(db, 'haras', targetHarasId, 'members', u.uid), {
+        uid: u.uid,
+        harasId: targetHarasId,
+        ownerId: u.uid,
+        displayName: ownerDisplayName,
+        email: ownerEmail,
+        role: 'Proprietario',
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `haras/${targetHarasId}/seed_batch`);
+      handleFirestoreError(error, OperationType.WRITE, `haras/${targetHarasId}/members/${u.uid}`);
     }
   }, []);
 
   // Listen to user's Haras list when authenticated & verified
   useEffect(() => {
-    if (!isAuthenticatedCloud || !user) return;
+    if (!isAuthenticatedCloud || !user) {
+      setCloudError(null);
+      return;
+    }
     setLoadingData(true);
     setCloudHarasLoaded(false);
+    setCloudError(null);
 
     let unsubHaras: (() => void) | undefined;
     let cancelled = false;
@@ -433,24 +504,32 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               setHarasList(list);
               setActiveHarasId((curr) => (list.some((h) => h.id === curr) ? curr : list[0].id));
               setCloudHarasLoaded(true);
+              setCloudError(null);
             }
             setLoadingData(false);
           },
           (error) => {
             setLoadingData(false);
-            handleFirestoreError(error, OperationType.LIST, 'haras');
+            setCloudError(parseFriendlyFirestoreError(error));
+            try {
+              handleFirestoreError(error, OperationType.LIST, 'haras');
+            } catch {
+              // logged via handleFirestoreError; surfaced via cloudError banner
+            }
           }
         );
       })
-      .catch(() => {
+      .catch((error) => {
+        if (cancelled) return;
         setLoadingData(false);
+        setCloudError(parseFriendlyFirestoreError(error));
       });
 
     return () => {
       cancelled = true;
       if (unsubHaras) unsubHaras();
     };
-  }, [isAuthenticatedCloud, user, seedUserHarasInFirestore]);
+  }, [isAuthenticatedCloud, user, seedUserHarasInFirestore, cloudSyncTick]);
 
   const memberUidsKey = (activeHaras?.memberUids || []).join(',');
 
@@ -463,6 +542,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthorizedHaras) return;
 
     const hId = activeHaras.id;
+    clearCollectionsState();
 
     const subscribeSub = <T extends { id: string }>(
       subName: string,
@@ -489,7 +569,12 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           );
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, path);
+          setCloudError(parseFriendlyFirestoreError(error));
+          try {
+            handleFirestoreError(error, OperationType.LIST, path);
+          } catch {
+            // logged via handleFirestoreError; surfaced via cloudError banner
+          }
         }
       );
     };
@@ -515,12 +600,14 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const enterDemoMode = useCallback(() => {
     localStorage.setItem('equigestor_demo_active', '1');
     setIsDemoMode(true);
-  }, []);
+    applyDemoBundleToState(loadDemoBundle());
+  }, [applyDemoBundleToState, loadDemoBundle]);
 
   const exitDemoMode = useCallback(() => {
     localStorage.removeItem('equigestor_demo_active');
     setIsDemoMode(false);
-  }, []);
+    clearCollectionsState();
+  }, [clearCollectionsState]);
 
   const loginWithGoogle = useCallback(async () => {
     await signInWithPopup(auth, googleProvider);
@@ -535,6 +622,8 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (name.trim()) {
       await updateProfile(cred.user, { displayName: name.trim() });
     }
+    localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+    setOnboardingOpen(true);
     await sendEmailVerification(cred.user);
   }, []);
 
@@ -559,8 +648,19 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const logout = useCallback(async () => {
     localStorage.removeItem('equigestor_demo_active');
     setIsDemoMode(false);
+    clearCollectionsState();
     await signOut(auth);
-  }, []);
+  }, [clearCollectionsState]);
+
+  const ensureCloudReady = useCallback(() => {
+    if (!isAuthenticatedCloud) return;
+    if (cloudError) {
+      throw new Error(cloudError);
+    }
+    if (!cloudHarasLoaded || activeHaras.id === 'haras_imperial_demo' || activeHaras.id === 'haras_loading') {
+      throw new Error('Sincronização inicial com a nuvem em andamento. Tente novamente em instantes.');
+    }
+  }, [isAuthenticatedCloud, cloudError, cloudHarasLoaded, activeHaras.id]);
 
   // Generic subcollection saver
   const saveSubDoc = useCallback(
@@ -576,8 +676,17 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         new Set([activeHaras.ownerId, ...(activeHaras.memberUids || [])].filter(Boolean))
       ).slice(0, 25);
 
+      const {
+        harasId: _h,
+        ownerId: _o,
+        sharedWithUids: _s,
+        createdAt: _c,
+        updatedAt: _u,
+        ...cleanRest
+      } = rest as Record<string, unknown>;
+
       const fullLocal = {
-        ...rest,
+        ...cleanRest,
         id: docId,
         harasId: activeHaras.id,
         ownerId: activeHaras.ownerId,
@@ -595,14 +704,6 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         localSetter((prev) =>
           id ? prev.map((item) => (item.id === id ? fullLocal : item)) : [fullLocal, ...prev]
         );
-        const {
-          harasId: _h,
-          ownerId: _o,
-          sharedWithUids: _s,
-          createdAt: _c,
-          updatedAt: _u,
-          ...cleanFields
-        } = rest as Record<string, unknown>;
         const queued: OfflineQueuedOp = {
           opId: makeId('sync'),
           op: id ? 'update' : 'set',
@@ -611,7 +712,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           sharedWithUids,
           subName,
           docId,
-          fields: stripUndefined(cleanFields),
+          fields: stripUndefined(cleanRest),
         };
         setOfflineQueue((prev) => {
           const next = [...prev, queued];
@@ -622,33 +723,36 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return docId;
       }
 
+      ensureCloudReady();
+
       const path = `haras/${activeHaras.id}/${subName}/${docId}`;
       try {
         const ref = doc(db, 'haras', activeHaras.id, subName, docId);
         if (id) {
-          const {
-            harasId: _h,
-            ownerId: _o,
-            sharedWithUids: _s,
-            createdAt: _c,
-            updatedAt: _u,
-            ...mutableFields
-          } = rest as Record<string, unknown>;
-          await updateDoc(ref, {
-            ...stripUndefined(mutableFields),
-            updatedAt: serverTimestamp(),
-          });
+          try {
+            await updateDoc(ref, {
+              ...stripUndefined(cleanRest),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (updateErr: unknown) {
+            const code = (updateErr as { code?: string })?.code || '';
+            const msg = updateErr instanceof Error ? updateErr.message.toLowerCase() : '';
+            if (code === 'not-found' || msg.includes('no document to update')) {
+              await setDoc(ref, {
+                ...stripUndefined(cleanRest),
+                harasId: activeHaras.id,
+                ownerId: activeHaras.ownerId,
+                sharedWithUids,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              throw updateErr;
+            }
+          }
         } else {
-          const {
-            harasId: _h,
-            ownerId: _o,
-            sharedWithUids: _s,
-            createdAt: _c,
-            updatedAt: _u,
-            ...cleanFields
-          } = rest as Record<string, unknown>;
           await setDoc(ref, {
-            ...stripUndefined(cleanFields),
+            ...stripUndefined(cleanRest),
             harasId: activeHaras.id,
             ownerId: activeHaras.ownerId,
             sharedWithUids,
@@ -661,7 +765,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
       }
     },
-    [activeHaras, isAuthenticatedCloud, notify]
+    [activeHaras, isAuthenticatedCloud, notify, ensureCloudReady]
   );
 
   const deleteSubDoc = useCallback(
@@ -693,14 +797,22 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         notify('Exclusão salva offline. Sincronizará ao reconectar.');
         return;
       }
+
+      ensureCloudReady();
+
       const path = `haras/${activeHaras.id}/${subName}/${id}`;
       try {
         await deleteDoc(doc(db, 'haras', activeHaras.id, subName, id));
-      } catch (error) {
+      } catch (error: unknown) {
+        const code = (error as { code?: string })?.code || '';
+        if (code === 'not-found') {
+          localSetter((prev) => prev.filter((item) => item.id !== id));
+          return;
+        }
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [activeHaras.id, activeHaras.ownerId, isAuthenticatedCloud, notify]
+    [activeHaras.id, activeHaras.ownerId, isAuthenticatedCloud, notify, ensureCloudReady]
   );
 
   const createHaras = useCallback(
@@ -712,6 +824,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         name: data.name.trim(),
         cnpjCpf: data.cnpjCpf?.trim() || '',
         location: data.location?.trim() || '',
+        logoUrl: HARAS_CREST_URL,
         fixedCostPerHorse: data.fixedCostPerHorse,
         ownerId: ownerUid,
         memberUids: [ownerUid],
@@ -720,7 +833,24 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!isAuthenticatedCloud) {
         setHarasList((prev) => [...prev, newHaras]);
         setActiveHarasId(newId);
+        clearCollectionsState();
+        setMembers([
+          {
+            id: ownerUid,
+            uid: ownerUid,
+            harasId: newId,
+            ownerId: ownerUid,
+            displayName: user?.displayName || 'Proprietário',
+            email: user?.email || 'gestor@haras.com.br',
+            role: 'Proprietario',
+            status: 'active',
+          },
+        ]);
         return;
+      }
+
+      if (cloudError) {
+        throw new Error(cloudError);
       }
 
       try {
@@ -730,33 +860,65 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        await setDoc(doc(db, 'haras', newId, 'members', ownerUid), {
+          uid: ownerUid,
+          harasId: newId,
+          ownerId: ownerUid,
+          displayName: (user?.displayName || 'Proprietário do Haras').slice(0, 100),
+          email: (user?.email || 'proprietario@haras.com.br').slice(0, 160),
+          role: 'Proprietario',
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        clearCollectionsState();
         setActiveHarasId(newId);
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `haras/${newId}`);
       }
     },
-    [user?.uid, isAuthenticatedCloud]
+    [user?.uid, user?.displayName, user?.email, isAuthenticatedCloud, cloudError, clearCollectionsState]
   );
 
   const updateHaras = useCallback(
     async (data: Partial<Haras>) => {
-      const { id: _id, ownerId: _o, memberUids: _m, ...allowed } = data;
+      const { id: _id, ownerId: _o, memberUids: _m, createdAt: _c, updatedAt: _u, ...allowed } =
+        data as Partial<Haras> & { createdAt?: unknown; updatedAt?: unknown };
       if (!isAuthenticatedCloud) {
         setHarasList((prev) =>
           prev.map((h) => (h.id === activeHaras.id ? { ...h, ...allowed } : h))
         );
         return;
       }
+
+      ensureCloudReady();
+
+      const harasRef = doc(db, 'haras', activeHaras.id);
       try {
-        await updateDoc(doc(db, 'haras', activeHaras.id), {
-          ...stripUndefined(allowed as Record<string, unknown>),
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(harasRef, {
+            ...stripUndefined(allowed as Record<string, unknown>),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (updateErr: unknown) {
+          const code = (updateErr as { code?: string })?.code || '';
+          const msg = updateErr instanceof Error ? updateErr.message.toLowerCase() : '';
+          if (code === 'not-found' || msg.includes('no document to update')) {
+            const { id: _hid, ...baseFields } = activeHaras;
+            await setDoc(harasRef, {
+              ...stripUndefined({ ...baseFields, ...allowed } as Record<string, unknown>),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            throw updateErr;
+          }
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `haras/${activeHaras.id}`);
       }
     },
-    [activeHaras.id, isAuthenticatedCloud]
+    [activeHaras, isAuthenticatedCloud, ensureCloudReady]
   );
 
   const addMember = useCallback(
@@ -776,6 +938,9 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setMembers((prev) => [...prev, member]);
         return;
       }
+
+      ensureCloudReady();
+
       try {
         const { id: _id, ...fields } = member;
         await setDoc(doc(db, 'haras', activeHaras.id, 'members', mId), {
@@ -787,7 +952,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(error, OperationType.CREATE, `haras/${activeHaras.id}/members/${mId}`);
       }
     },
-    [activeHaras.id, activeHaras.ownerId, isAuthenticatedCloud]
+    [activeHaras.id, activeHaras.ownerId, isAuthenticatedCloud, ensureCloudReady]
   );
 
   const updateMemberRole = useCallback(
@@ -796,6 +961,9 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, role } : m)));
         return;
       }
+
+      ensureCloudReady();
+
       try {
         await updateDoc(doc(db, 'haras', activeHaras.id, 'members', memberId), {
           role,
@@ -805,22 +973,28 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(error, OperationType.UPDATE, `haras/${activeHaras.id}/members/${memberId}`);
       }
     },
-    [activeHaras.id, isAuthenticatedCloud]
+    [activeHaras.id, isAuthenticatedCloud, ensureCloudReady]
   );
 
   const removeMember = useCallback(
     async (memberId: string) => {
+      if (memberId === activeHaras.ownerId) {
+        throw new Error('O proprietário do haras não pode ser removido.');
+      }
       if (!isAuthenticatedCloud) {
         setMembers((prev) => prev.filter((m) => m.id !== memberId));
         return;
       }
+
+      ensureCloudReady();
+
       try {
         await deleteDoc(doc(db, 'haras', activeHaras.id, 'members', memberId));
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `haras/${activeHaras.id}/members/${memberId}`);
       }
     },
-    [activeHaras.id, isAuthenticatedCloud]
+    [activeHaras.id, activeHaras.ownerId, isAuthenticatedCloud, ensureCloudReady]
   );
 
   const resetDemoData = useCallback(() => {
@@ -966,7 +1140,12 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
       setOnboardingOpen(false);
       if (prefs.harasName && prefs.harasName.trim() && prefs.harasName.trim() !== activeHaras.name) {
-        await updateHaras({ name: prefs.harasName.trim() });
+        try {
+          await updateHaras({ name: prefs.harasName.trim() });
+        } catch (err) {
+          notify(parseFriendlyFirestoreError(err), 'error');
+          return;
+        }
       }
       notify('Painel configurado com sucesso!');
     },
@@ -996,6 +1175,8 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         training,
         finance,
         loadingData,
+        cloudError,
+        retryCloudSync,
         enterDemoMode,
         exitDemoMode,
         loginWithGoogle,
@@ -1044,6 +1225,7 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteFinance: (id) => deleteSubDoc('finance', id, setFinance),
         resetDemoData,
         toastMessage,
+        toastType,
         notify,
         uiMode,
         setUiMode,

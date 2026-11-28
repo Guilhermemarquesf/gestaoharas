@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Bell,
@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { requestBrowserNotificationPermission } from '../utils/browserNotifications';
 import type { AppModuleId } from '../types';
 
@@ -67,6 +68,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onNavigate }) 
   const [notifEnabled, setNotifEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    setHarasName(activeHaras.name);
+  }, [activeHaras.id, activeHaras.name, onboardingOpen]);
+
   if (!onboardingOpen) return null;
 
   const handleFinish = async (e?: React.FormEvent) => {
@@ -78,14 +83,21 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onNavigate }) 
         uiMode: chosenMode,
       });
       onNavigate(selectedGoal.targetModule);
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
     } finally {
       setSaving(false);
     }
   };
 
   const handleSkip = async () => {
-    await completeOnboarding({ uiMode: chosenMode });
-    setOnboardingOpen(false);
+    try {
+      await completeOnboarding({ uiMode: chosenMode });
+      setOnboardingOpen(false);
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+      setOnboardingOpen(false);
+    }
   };
 
   return (
@@ -242,7 +254,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onNavigate }) 
                 className="w-full min-h-[42px] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-3 text-sm"
               />
               <p className="text-[11px] text-neutral-500 mt-1">
-                Já deixamos exemplos prontos no sistema para você apenas editar ou adicionar os seus.
+                Seu haras começa limpo e pronto para você cadastrar seus próprios animais, contas e lembretes.
               </p>
             </div>
 

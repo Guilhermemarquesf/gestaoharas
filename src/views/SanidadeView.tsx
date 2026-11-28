@@ -11,6 +11,7 @@ import {
 import { useHaras } from '../context/HarasContext';
 import { SanidadeReport7Days } from '../components/SanidadeReport7Days';
 import { SanidadeRemindersPanel } from '../components/SanidadeRemindersPanel';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { exportHealthPdf } from '../utils/pdfExport';
 import { sendHealthWhatsApp } from '../utils/whatsapp';
 import type { HealthCategory, HealthStatus } from '../types';
@@ -25,13 +26,14 @@ export const SanidadeView: React.FC = () => {
   const [category, setCategory] = useState<HealthCategory>('Vacina');
   const [title, setTitle] = useState('');
   const [activeIngredient, setActiveIngredient] = useState('');
-  const [professionalName, setProfessionalName] = useState('Dra. Helena Vasconcelos');
+  const [professionalName, setProfessionalName] = useState('');
   const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [nextDueDate, setNextDueDate] = useState('');
   const [withdrawalDays, setWithdrawalDays] = useState('0');
   const [cost, setCost] = useState('');
   const [status, setStatus] = useState<HealthStatus>('Em dia');
   const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const filtered = useMemo(
     () => (catFilter === 'Todos' ? health : health.filter((h) => h.category === catFilter)),
@@ -46,28 +48,38 @@ export const SanidadeView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetHorse = horses.find((h) => h.id === horseId) || horses[0];
-    if (!targetHorse) return;
+    if (!targetHorse) {
+      notify('Cadastre ao menos um cavalo no Plantel antes de registrar.', 'error');
+      return;
+    }
 
-    await saveHealth({
-      horseId: targetHorse.id,
-      horseName: targetHorse.name,
-      category,
-      title: title.trim(),
-      activeIngredient: activeIngredient.trim() || undefined,
-      professionalName: professionalName.trim() || undefined,
-      eventDate,
-      nextDueDate: nextDueDate || undefined,
-      withdrawalDays: withdrawalDays ? Number(withdrawalDays) : undefined,
-      cost: cost ? Number(cost) : undefined,
-      status,
-      notes: notes.trim() || undefined,
-    });
+    setSaving(true);
+    try {
+      await saveHealth({
+        horseId: targetHorse.id,
+        horseName: targetHorse.name,
+        category,
+        title: title.trim(),
+        activeIngredient: activeIngredient.trim() || undefined,
+        professionalName: professionalName.trim() || undefined,
+        eventDate,
+        nextDueDate: nextDueDate || undefined,
+        withdrawalDays: withdrawalDays ? Number(withdrawalDays) : undefined,
+        cost: cost ? Number(cost) : undefined,
+        status,
+        notes: notes.trim() || undefined,
+      });
 
-    setModalOpen(false);
-    setTitle('');
-    setActiveIngredient('');
-    setNotes('');
-    notify('Procedimento sanitário registrado.');
+      setModalOpen(false);
+      setTitle('');
+      setActiveIngredient('');
+      setNotes('');
+      notify('Procedimento sanitário registrado.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -217,8 +229,12 @@ export const SanidadeView: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await saveHealth({ ...rec, status: 'Em dia' });
-                      notify('Procedimento marcado como Em dia.');
+                      try {
+                        await saveHealth({ ...rec, status: 'Em dia' });
+                        notify('Procedimento marcado como Em dia.');
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
                     }}
                     className="min-h-[36px] px-3 rounded-lg bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
@@ -228,7 +244,14 @@ export const SanidadeView: React.FC = () => {
                 )}
                 <button
                   type="button"
-                  onClick={() => deleteHealth(rec.id)}
+                  onClick={async () => {
+                    try {
+                      await deleteHealth(rec.id);
+                      notify('Registro sanitário removido.');
+                    } catch (err) {
+                      notify(parseFriendlyFirestoreError(err), 'error');
+                    }
+                  }}
                   aria-label="Excluir registro"
                   className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                 >
@@ -406,9 +429,10 @@ export const SanidadeView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+                  disabled={saving}
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-60"
                 >
-                  Salvar
+                  {saving ? 'Salvando...' : 'Salvar'}
                 </button>
               </div>
             </form>

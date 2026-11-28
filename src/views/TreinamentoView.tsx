@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Trophy, Calendar, Trash2, X } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 
 function formatBRL(val?: number): string {
   if (!val) return 'R$ 0';
@@ -29,6 +30,7 @@ export const TreinamentoView: React.FC = () => {
   const [entryFee, setEntryFee] = useState('');
   const [progressScore, setProgressScore] = useState('8.5');
   const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const filtered = useMemo(
     () => (filterKind === 'Todos' ? training : training.filter((t) => t.kind === filterKind)),
@@ -38,29 +40,48 @@ export const TreinamentoView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const h = horses.find((item) => item.id === horseId) || horses[0];
-    if (!h) return;
+    if (!h) {
+      notify('Cadastre pelo menos um cavalo no plantel antes de agendar um treino.', 'error');
+      return;
+    }
 
-    await saveTraining({
-      horseId: h.id,
-      horseName: h.name,
-      kind,
-      title: title.trim(),
-      trainer: trainer.trim() || undefined,
-      eventDate,
-      location: location.trim() || undefined,
-      discipline: discipline.trim() || undefined,
-      placement: placement.trim() || undefined,
-      travelCost: travelCost ? Number(travelCost) : undefined,
-      entryFee: entryFee ? Number(entryFee) : undefined,
-      progressScore: progressScore ? Number(progressScore) : undefined,
-      notes: notes.trim() || undefined,
-    });
+    setSaving(true);
+    try {
+      await saveTraining({
+        horseId: h.id,
+        horseName: h.name,
+        kind,
+        title: title.trim(),
+        trainer: trainer.trim() || undefined,
+        eventDate,
+        location: location.trim() || undefined,
+        discipline: discipline.trim() || undefined,
+        placement: placement.trim() || undefined,
+        travelCost: travelCost ? Number(travelCost) : undefined,
+        entryFee: entryFee ? Number(entryFee) : undefined,
+        progressScore: progressScore ? Number(progressScore) : undefined,
+        notes: notes.trim() || undefined,
+      });
 
-    setModalOpen(false);
-    setTitle('');
-    setPlacement('');
-    setNotes('');
-    notify('Evento esportivo salvo na agenda.');
+      setModalOpen(false);
+      setTitle('');
+      setPlacement('');
+      setNotes('');
+      notify('Evento esportivo salvo na agenda.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteTraining(id);
+      notify('Evento removido.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    }
   };
 
   return (
@@ -105,64 +126,70 @@ export const TreinamentoView: React.FC = () => {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filtered.map((ev) => (
-          <div
-            key={ev.id}
-            className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-5 flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-                <span className="font-semibold text-[#1B4332] dark:text-[#D4A373] inline-flex items-center gap-1.5">
-                  {ev.kind === 'Prova / Exposição' ? (
-                    <Trophy className="w-3.5 h-3.5" />
-                  ) : (
-                    <Calendar className="w-3.5 h-3.5" />
-                  )}
-                  {ev.kind}
-                </span>
-                <span className="font-mono-num">{ev.eventDate}</span>
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+          Nenhum treino ou competição agendado ainda.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filtered.map((ev) => (
+            <div
+              key={ev.id}
+              className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-5 flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                  <span className="font-semibold text-[#1B4332] dark:text-[#D4A373] inline-flex items-center gap-1.5">
+                    {ev.kind === 'Prova / Exposição' ? (
+                      <Trophy className="w-3.5 h-3.5" />
+                    ) : (
+                      <Calendar className="w-3.5 h-3.5" />
+                    )}
+                    {ev.kind}
+                  </span>
+                  <span className="font-mono-num">{ev.eventDate}</span>
+                </div>
+
+                <h3 className="text-base font-bold">
+                  {ev.horseName} · {ev.title}
+                </h3>
+
+                <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                  {ev.discipline ? `${ev.discipline} · ` : ''}
+                  {ev.trainer ? `Treinador: ${ev.trainer} · ` : ''}
+                  {ev.location || 'Pista do Haras'}
+                </p>
+
+                {(ev.placement || ev.progressScore || ev.entryFee || ev.travelCost) && (
+                  <p className="text-xs tabular-nums text-neutral-700 dark:text-neutral-200 pt-1">
+                    {ev.placement ? `Resultado: ${ev.placement} · ` : ''}
+                    {ev.progressScore !== undefined ? `Evolução técnica: ${ev.progressScore}/10 · ` : ''}
+                    {ev.entryFee || ev.travelCost
+                      ? `Custo evento: ${formatBRL((ev.entryFee || 0) + (ev.travelCost || 0))}`
+                      : ''}
+                  </p>
+                )}
+
+                {ev.notes && (
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 pt-1">{ev.notes}</p>
+                )}
               </div>
 
-              <h3 className="text-base font-bold">
-                {ev.horseName} · {ev.title}
-              </h3>
-
-              <p className="text-xs text-neutral-600 dark:text-neutral-300">
-                {ev.discipline ? `${ev.discipline} · ` : ''}
-                {ev.trainer ? `Treinador: ${ev.trainer} · ` : ''}
-                {ev.location || 'Pista do Haras'}
-              </p>
-
-              {(ev.placement || ev.progressScore || ev.entryFee || ev.travelCost) && (
-                <p className="text-xs tabular-nums text-neutral-700 dark:text-neutral-200 pt-1">
-                  {ev.placement ? `Resultado: ${ev.placement} · ` : ''}
-                  {ev.progressScore !== undefined ? `Evolução técnica: ${ev.progressScore}/10 · ` : ''}
-                  {ev.entryFee || ev.travelCost
-                    ? `Custo evento: ${formatBRL((ev.entryFee || 0) + (ev.travelCost || 0))}`
-                    : ''}
-                </p>
-              )}
-
-              {ev.notes && (
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 pt-1">{ev.notes}</p>
-              )}
+              <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(ev.id)}
+                  aria-label="Excluir evento"
+                  className="text-xs text-neutral-400 hover:text-red-600 inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Excluir</span>
+                </button>
+              </div>
             </div>
-
-            <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex justify-end">
-              <button
-                type="button"
-                onClick={() => deleteTraining(ev.id)}
-                aria-label="Excluir evento"
-                className="text-xs text-neutral-400 hover:text-red-600 inline-flex items-center gap-1"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Excluir</span>
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       {modalOpen && (
         <div
@@ -321,9 +348,10 @@ export const TreinamentoView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+                  disabled={saving}
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-50"
                 >
-                  Salvar
+                  {saving ? 'Salvando...' : 'Salvar'}
                 </button>
               </div>
             </form>

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { HARAS_CREST_URL } from '../data/seedData';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { PWAInstallButton } from '../components/PWAInstallModal';
 import type { MemberRole } from '../types';
 
@@ -38,6 +39,9 @@ export const HarasConfigView: React.FC = () => {
   const [location, setLocation] = useState(activeHaras.location || '');
   const [fixedCost, setFixedCost] = useState(String(activeHaras.fixedCostPerHorse));
   const [savedBanner, setSavedBanner] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [creatingHaras, setCreatingHaras] = useState(false);
+  const [addingMember, setAddingMember] = useState(false);
 
   useEffect(() => {
     setName(activeHaras.name);
@@ -55,38 +59,69 @@ export const HarasConfigView: React.FC = () => {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateHaras({
-      name: name.trim(),
-      cnpjCpf: cnpjCpf.trim(),
-      location: location.trim(),
-      fixedCostPerHorse: Number(fixedCost) || 0,
-    });
-    setSavedBanner(true);
-    setTimeout(() => setSavedBanner(false), 2500);
+    if (name.trim().length < 2) {
+      notify('O nome do haras precisa ter pelo menos 2 caracteres.', 'error');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      await updateHaras({
+        name: name.trim(),
+        cnpjCpf: cnpjCpf.trim(),
+        location: location.trim(),
+        fixedCostPerHorse: Math.max(0, Math.min(1000000, Number(fixedCost) || 0)),
+      });
+      setSavedBanner(true);
+      notify('Alterações do haras salvas!');
+      setTimeout(() => setSavedBanner(false), 2500);
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleCreateHaras = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newHarasName.trim()) return;
-    await createHaras({
-      name: newHarasName.trim(),
-      location: newHarasLoc.trim(),
-      fixedCostPerHorse: 1200,
-    });
-    setNewHarasName('');
-    setNewHarasLoc('');
+    if (newHarasName.trim().length < 2) {
+      notify('Informe um nome com pelo menos 2 caracteres para o novo haras.', 'error');
+      return;
+    }
+    setCreatingHaras(true);
+    try {
+      await createHaras({
+        name: newHarasName.trim(),
+        location: newHarasLoc.trim(),
+        fixedCostPerHorse: 0,
+      });
+      setNewHarasName('');
+      setNewHarasLoc('');
+      notify('Novo haras criado com sucesso!');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setCreatingHaras(false);
+    }
   };
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberName.trim() || !memberEmail.trim()) return;
-    await addMember({
-      displayName: memberName.trim(),
-      email: memberEmail.trim(),
-      role: memberRole,
-    });
-    setMemberName('');
-    setMemberEmail('');
+    setAddingMember(true);
+    try {
+      await addMember({
+        displayName: memberName.trim(),
+        email: memberEmail.trim(),
+        role: memberRole,
+      });
+      setMemberName('');
+      setMemberEmail('');
+      notify('Colaborador adicionado à equipe.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    } finally {
+      setAddingMember(false);
+    }
   };
 
   return (
@@ -149,6 +184,8 @@ export const HarasConfigView: React.FC = () => {
               <input
                 type="text"
                 required
+                minLength={2}
+                maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-3"
@@ -159,6 +196,7 @@ export const HarasConfigView: React.FC = () => {
                 <label className="block font-semibold mb-1">CNPJ / CPF</label>
                 <input
                   type="text"
+                  maxLength={30}
                   value={cnpjCpf}
                   onChange={(e) => setCnpjCpf(e.target.value)}
                   className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-3"
@@ -169,6 +207,7 @@ export const HarasConfigView: React.FC = () => {
                 <input
                   type="number"
                   min={0}
+                  max={1000000}
                   value={fixedCost}
                   onChange={(e) => setFixedCost(e.target.value)}
                   className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-3"
@@ -179,6 +218,7 @@ export const HarasConfigView: React.FC = () => {
               <label className="block font-semibold mb-1">Localização</label>
               <input
                 type="text"
+                maxLength={120}
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
                 className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-3"
@@ -186,9 +226,10 @@ export const HarasConfigView: React.FC = () => {
             </div>
             <button
               type="submit"
-              className="min-h-[40px] px-4 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+              disabled={savingProfile}
+              className="min-h-[40px] px-4 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-60"
             >
-              Salvar Alterações
+              {savingProfile ? 'Salvando...' : 'Salvar Alterações'}
             </button>
           </form>
         </div>
@@ -250,10 +291,11 @@ export const HarasConfigView: React.FC = () => {
             </div>
             <button
               type="submit"
-              className="min-h-[38px] px-4 rounded-xl border border-neutral-200 dark:border-neutral-700 font-semibold inline-flex items-center gap-1.5"
+              disabled={creatingHaras}
+              className="min-h-[38px] px-4 rounded-xl border border-neutral-200 dark:border-neutral-700 font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Criar Novo Haras</span>
+              <span>{creatingHaras ? 'Criando...' : 'Criar Novo Haras'}</span>
             </button>
           </form>
         </div>
@@ -267,41 +309,59 @@ export const HarasConfigView: React.FC = () => {
         </div>
 
         <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl">
-          {members.map((m) => (
-            <div
-              key={m.id}
-              className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <div>
-                <p className="text-sm font-bold">{m.displayName}</p>
-                <p className="text-xs text-neutral-500">
-                  {m.email} · {m.status === 'active' ? 'Ativo' : 'Convite pendente'}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  value={m.role}
-                  onChange={(e) => updateMemberRole(m.id, e.target.value as MemberRole)}
-                  className="min-h-[36px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-2.5 text-xs font-semibold"
-                >
-                  <option value="Proprietario">Proprietário</option>
-                  <option value="Veterinario">Veterinário</option>
-                  <option value="Tratador">Tratador / Peão</option>
-                  <option value="Financeiro">Financeiro</option>
-                </select>
-                {m.role !== 'Proprietario' && (
-                  <button
-                    type="button"
-                    onClick={() => removeMember(m.id)}
-                    aria-label="Remover membro"
-                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600"
+          {members.map((m) => {
+            const isOwnerRow = m.uid === activeHaras.ownerId || m.id === activeHaras.ownerId;
+            return (
+              <div
+                key={m.id}
+                className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-sm font-bold">{m.displayName}</p>
+                  <p className="text-xs text-neutral-500">
+                    {m.email} · {m.status === 'active' ? 'Ativo' : 'Convite pendente'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={m.role}
+                    disabled={isOwnerRow}
+                    onChange={async (e) => {
+                      try {
+                        await updateMemberRole(m.id, e.target.value as MemberRole);
+                        notify('Permissão atualizada.');
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
+                    }}
+                    className="min-h-[36px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-2.5 text-xs font-semibold disabled:opacity-70"
                   >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
+                    <option value="Proprietario">Proprietário</option>
+                    <option value="Veterinario">Veterinário</option>
+                    <option value="Tratador">Tratador / Peão</option>
+                    <option value="Financeiro">Financeiro</option>
+                  </select>
+                  {!isOwnerRow && m.role !== 'Proprietario' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await removeMember(m.id);
+                          notify('Colaborador removido da equipe.');
+                        } catch (err) {
+                          notify(parseFriendlyFirestoreError(err), 'error');
+                        }
+                      }}
+                      aria-label="Remover membro"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <form onSubmit={handleAddMember} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
@@ -333,10 +393,11 @@ export const HarasConfigView: React.FC = () => {
           </select>
           <button
             type="submit"
-            className="min-h-[40px] rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold inline-flex items-center justify-center gap-1.5"
+            disabled={addingMember}
+            className="min-h-[40px] rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
             <Plus className="w-4 h-4" />
-            <span>Adicionar à Equipe</span>
+            <span>{addingMember ? 'Adicionando...' : 'Adicionar à Equipe'}</span>
           </button>
         </form>
       </div>

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { useHaras } from '../context/HarasContext';
-import { storage } from '../lib/firebase';
+import { storage, parseFriendlyFirestoreError } from '../lib/firebase';
 import type { DocType } from '../types';
 
 export const DocumentosView: React.FC = () => {
@@ -93,8 +93,19 @@ export const DocumentosView: React.FC = () => {
       setFile(null);
       setNotes('');
       notify('Documento registrado com sucesso.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteDocument(id);
+      notify('Documento removido.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
     }
   };
 
@@ -152,80 +163,86 @@ export const DocumentosView: React.FC = () => {
       </div>
 
       {/* List */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filtered.map((doc) => (
-          <div
-            key={doc.id}
-            className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-5 flex flex-col justify-between gap-4"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-                <span className="font-semibold text-[#1B4332] dark:text-[#D4A373]">
-                  {doc.docType}
-                  {doc.movementDirection && doc.movementDirection !== 'Arquivo'
-                    ? ` · ${doc.movementDirection}`
-                    : ''}
-                </span>
-                <span className="font-mono-num">Emissão {doc.issueDate}</span>
-              </div>
-
-              <h3 className="text-base font-bold leading-snug">{doc.title}</h3>
-              <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                Animal: {doc.horseName}
-                {doc.gtaNumber ? ` · GTA Nº ${doc.gtaNumber}` : ''}
-                {doc.expiryDate ? ` · Validade ${doc.expiryDate}` : ''}
-              </p>
-
-              {(doc.origin || doc.destination || doc.truckPlate) && (
-                <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
-                  {doc.origin && (
-                    <p className="flex items-center gap-1.5">
-                      <Truck className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {doc.origin} → {doc.destination || '—'}
-                      </span>
-                    </p>
-                  )}
-                  {(doc.truckPlate || doc.driverName) && (
-                    <p className="font-mono-num">
-                      Placa: {doc.truckPlate || '—'} · Motorista: {doc.driverName || '—'}
-                    </p>
-                  )}
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+          Nenhum documento ou GTA registrado ainda.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filtered.map((doc) => (
+            <div
+              key={doc.id}
+              className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141F1A] p-5 flex flex-col justify-between gap-4"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                  <span className="font-semibold text-[#1B4332] dark:text-[#D4A373]">
+                    {doc.docType}
+                    {doc.movementDirection && doc.movementDirection !== 'Arquivo'
+                      ? ` · ${doc.movementDirection}`
+                      : ''}
+                  </span>
+                  <span className="font-mono-num">Emissão {doc.issueDate}</span>
                 </div>
-              )}
-            </div>
 
-            <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-neutral-500 truncate">
-                <FileText className="w-4 h-4 shrink-0 text-[#1B4332] dark:text-[#D4A373]" />
-                <span className="truncate">{doc.fileName || 'Documento registrado'}</span>
-              </div>
+                <h3 className="text-base font-bold leading-snug">{doc.title}</h3>
+                <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                  Animal: {doc.horseName}
+                  {doc.gtaNumber ? ` · GTA Nº ${doc.gtaNumber}` : ''}
+                  {doc.expiryDate ? ` · Validade ${doc.expiryDate}` : ''}
+                </p>
 
-              <div className="flex items-center gap-1 shrink-0">
-                {doc.fileUrl && (
-                  <a
-                    href={doc.fileUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-semibold inline-flex items-center gap-1"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Abrir</span>
-                  </a>
+                {(doc.origin || doc.destination || doc.truckPlate) && (
+                  <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
+                    {doc.origin && (
+                      <p className="flex items-center gap-1.5">
+                        <Truck className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {doc.origin} → {doc.destination || '—'}
+                        </span>
+                      </p>
+                    )}
+                    {(doc.truckPlate || doc.driverName) && (
+                      <p className="font-mono-num">
+                        Placa: {doc.truckPlate || '—'} · Motorista: {doc.driverName || '—'}
+                      </p>
+                    )}
+                  </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => deleteDocument(doc.id)}
-                  aria-label="Excluir documento"
-                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+              </div>
+
+              <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-neutral-500 truncate">
+                  <FileText className="w-4 h-4 shrink-0 text-[#1B4332] dark:text-[#D4A373]" />
+                  <span className="truncate">{doc.fileName || 'Documento registrado'}</span>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  {doc.fileUrl && (
+                    <a
+                      href={doc.fileUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-semibold inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Abrir</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(doc.id)}
+                    aria-label="Excluir documento"
+                    className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* Modal */}
       {modalOpen && (
@@ -404,7 +421,7 @@ export const DocumentosView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={uploading}
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-50"
                 >
                   {uploading ? 'Enviando...' : 'Salvar Documento'}
                 </button>

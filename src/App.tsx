@@ -32,7 +32,11 @@ const AppWorkspace: React.FC = () => {
     nutrition,
     health,
     loadingData,
+    cloudError,
+    retryCloudSync,
+    enterDemoMode,
     toastMessage,
+    toastType,
     exitDemoMode,
     uiMode,
     setUiMode,
@@ -188,6 +192,32 @@ const AppWorkspace: React.FC = () => {
           </div>
         </header>
 
+        {/* Cloud Sync / Permission Warning Banner */}
+        {cloudError && !isDemoMode && (
+          <div className="bg-red-600 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start sm:items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+              <span className="leading-snug">{cloudError}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={retryCloudSync}
+                className="min-h-[30px] px-2.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold whitespace-nowrap"
+              >
+                Tentar Novamente
+              </button>
+              <button
+                type="button"
+                onClick={enterDemoMode}
+                className="min-h-[30px] px-2.5 rounded-lg bg-white text-red-700 font-semibold whitespace-nowrap"
+              >
+                Usar Modo Demo Local
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Offline / Pending Sync Banner */}
         {!isOnline ? (
           <div className="bg-amber-500 text-white px-4 py-2 text-xs font-semibold flex items-center justify-center gap-2 text-center">
@@ -239,10 +269,20 @@ const AppWorkspace: React.FC = () => {
 
       {/* Subtle Action Feedback Toast */}
       {toastMessage && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-50 pointer-events-none flex justify-center sm:justify-end">
-          <div className="pointer-events-auto rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] px-4 py-2.5 shadow-lg flex items-center gap-2 text-xs font-semibold">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="truncate">{toastMessage}</span>
+        <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:max-w-md z-50 pointer-events-none flex justify-center sm:justify-end">
+          <div
+            className={`pointer-events-auto rounded-xl px-4 py-2.5 shadow-lg flex items-center gap-2 text-xs font-semibold ${
+              toastType === 'error'
+                ? 'bg-red-600 text-white'
+                : 'bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411]'
+            }`}
+          >
+            {toastType === 'error' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            <span className="break-words">{toastMessage}</span>
           </div>
         </div>
       )}

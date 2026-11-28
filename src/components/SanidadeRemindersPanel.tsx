@@ -12,6 +12,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { sendReminderWhatsApp } from '../utils/whatsapp';
 import {
   addDaysToIsoDate,
@@ -127,48 +128,78 @@ export const SanidadeRemindersPanel: React.FC = () => {
     );
 
     if (sent) {
-      await saveHealthReminder({
-        ...rem,
-        lastNotifiedAt: new Date().toISOString(),
-      });
-      notify(`Notificação disparada para "${rem.title}".`);
+      try {
+        await saveHealthReminder({
+          ...rem,
+          lastNotifiedAt: new Date().toISOString(),
+        });
+        notify(`Notificação disparada para "${rem.title}".`);
+      } catch (err) {
+        notify(parseFriendlyFirestoreError(err), 'error');
+      }
     }
   };
 
   const handleCompleteCycle = async (rem: HealthReminder) => {
     const nextDate = addDaysToIsoDate(todayIso, rem.frequencyDays);
-    await saveHealthReminder({
-      ...rem,
-      nextTriggerDate: nextDate,
-      lastNotifiedAt: new Date().toISOString(),
-    });
-    notify(`Ciclo concluído. Próximo alerta agendado para ${nextDate}.`);
+    try {
+      await saveHealthReminder({
+        ...rem,
+        nextTriggerDate: nextDate,
+        lastNotifiedAt: new Date().toISOString(),
+      });
+      notify(`Ciclo concluído. Próximo alerta agendado para ${nextDate}.`);
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    }
   };
 
   const handleCreateRecommended = async () => {
-    await saveHealthReminder({
-      title: 'Reforço Vacinal Polivalente (Influenza & Tétano)',
-      category: 'Vacina',
-      horseName: 'Todo o Plantel',
-      frequencyDays: 180,
-      frequencyLabel: 'Semestral (180 dias)',
-      notifyTime: '08:00',
-      nextTriggerDate: todayIso,
-      active: true,
-      notes: 'Protocolo semestral preventivo.',
-    });
-    await saveHealthReminder({
-      title: 'Vermifugação de Rotação Estratégica',
-      category: 'Vermífugo',
-      horseName: 'Todo o Plantel',
-      frequencyDays: 90,
-      frequencyLabel: 'Trimestral (90 dias)',
-      notifyTime: '07:30',
-      nextTriggerDate: addDaysToIsoDate(todayIso, 14),
-      active: true,
-      notes: 'Alternar princípio ativo a cada ciclo.',
-    });
-    notify('Lembretes recorrentes recomendados adicionados.');
+    try {
+      await saveHealthReminder({
+        title: 'Reforço Vacinal Polivalente (Influenza & Tétano)',
+        category: 'Vacina',
+        horseName: 'Todo o Plantel',
+        frequencyDays: 180,
+        frequencyLabel: 'Semestral (180 dias)',
+        notifyTime: '08:00',
+        nextTriggerDate: todayIso,
+        active: true,
+        notes: 'Protocolo semestral preventivo.',
+      });
+      await saveHealthReminder({
+        title: 'Vermifugação de Rotação Estratégica',
+        category: 'Vermífugo',
+        horseName: 'Todo o Plantel',
+        frequencyDays: 90,
+        frequencyLabel: 'Trimestral (90 dias)',
+        notifyTime: '07:30',
+        nextTriggerDate: addDaysToIsoDate(todayIso, 14),
+        active: true,
+        notes: 'Alternar princípio ativo a cada ciclo.',
+      });
+      notify('Lembretes recorrentes recomendados adicionados.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    }
+  };
+
+  const handleToggleReminder = async (rem: HealthReminder) => {
+    try {
+      await saveHealthReminder({ ...rem, active: !rem.active });
+      notify(rem.active ? 'Lembrete pausado.' : 'Lembrete reativado.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    }
+  };
+
+  const handleDeleteReminder = async (id: string) => {
+    try {
+      await deleteHealthReminder(id);
+      notify('Lembrete removido.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -206,6 +237,8 @@ export const SanidadeRemindersPanel: React.FC = () => {
       setHorseId('');
       setNotes('');
       notify('Lembrete recorrente agendado.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
     } finally {
       setSaving(false);
     }
@@ -380,7 +413,7 @@ export const SanidadeRemindersPanel: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => saveHealthReminder({ ...rem, active: !rem.active })}
+                    onClick={() => void handleToggleReminder(rem)}
                     title={rem.active ? 'Pausar recorrência' : 'Reativar recorrência'}
                     aria-label={rem.active ? 'Pausar lembrete' : 'Reativar lembrete'}
                     className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
@@ -390,7 +423,7 @@ export const SanidadeRemindersPanel: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => deleteHealthReminder(rem.id)}
+                    onClick={() => void handleDeleteReminder(rem.id)}
                     aria-label="Excluir lembrete"
                     className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                   >
@@ -572,7 +605,7 @@ export const SanidadeRemindersPanel: React.FC = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold"
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] font-semibold disabled:opacity-50"
                 >
                   {saving ? 'Agendando...' : 'Salvar Lembrete'}
                 </button>

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { HORSE_IMAGES } from '../data/seedData';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import type { PregnancyStatus, ReproductionMethod, ReproductionType } from '../types';
 
 function addDaysISO(dateStr: string, days: number): string {
@@ -121,6 +122,8 @@ export const ReproducaoView: React.FC = () => {
       setFoalName('');
       setNotes('');
       notify('Evento reprodutivo registrado com sucesso.');
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
     } finally {
       setSaving(false);
     }
@@ -265,12 +268,16 @@ export const ReproducaoView: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await saveReproduction({
-                        ...rec,
-                        pregnancyStatus: 'Positivo',
-                        expectedFoalingDate: addDaysISO(rec.eventDate, 335),
-                      });
-                      notify(`Prenhez confirmada para ${rec.mareName}.`);
+                      try {
+                        await saveReproduction({
+                          ...rec,
+                          pregnancyStatus: 'Positivo',
+                          expectedFoalingDate: addDaysISO(rec.eventDate, 335),
+                        });
+                        notify(`Prenhez confirmada para ${rec.mareName}.`);
+                      } catch (err) {
+                        notify(parseFriendlyFirestoreError(err), 'error');
+                      }
                     }}
                     className="min-h-[36px] px-3 rounded-lg bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
@@ -280,7 +287,14 @@ export const ReproducaoView: React.FC = () => {
                 )}
                 <button
                   type="button"
-                  onClick={() => deleteReproduction(rec.id)}
+                  onClick={async () => {
+                    try {
+                      await deleteReproduction(rec.id);
+                      notify('Registro reprodutivo removido.');
+                    } catch (err) {
+                      notify(parseFriendlyFirestoreError(err), 'error');
+                    }
+                  }}
                   aria-label="Excluir registro"
                   className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                 >

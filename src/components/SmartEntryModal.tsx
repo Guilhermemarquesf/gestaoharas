@@ -11,6 +11,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import type { HealthCategory, InventoryCategory } from '../types';
 
 interface SmartEntryModalProps {
@@ -398,6 +399,10 @@ export const SmartEntryModal: React.FC<SmartEntryModalProps> = ({
       }
 
       handleClose();
+    } catch (err) {
+      const msg = parseFriendlyFirestoreError(err);
+      setErrorMsg(msg);
+      notify(msg, 'error');
     } finally {
       setSaving(false);
     }
