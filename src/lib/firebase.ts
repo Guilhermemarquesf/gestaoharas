@@ -97,11 +97,18 @@ export function parseFriendlyFirestoreError(error: unknown): string {
 
   const lower = rawMessage.toLowerCase();
   if (
+    lower.includes('has not been used in project') ||
+    lower.includes('service_disabled') ||
+    lower.includes('firestore.googleapis.com')
+  ) {
+    return `A API do Cloud Firestore ainda não está ativada no projeto "${firebaseConfig.projectId}". Ative o Firestore Database (banco "(default)") no Console do Firebase e publique o arquivo firestore.rules, ou use o Modo Demonstração.`;
+  }
+  if (
     lower.includes('missing or insufficient permissions') ||
     lower.includes('permission-denied') ||
     lower.includes('permission_denied')
   ) {
-    return 'Sem permissão no Firestore do projeto Firebase configurado. Publique as regras (firestore.rules) no Console do Firebase ou use o Modo Demonstração.';
+    return `Sem permissão no Firestore do projeto "${firebaseConfig.projectId}". Publique as regras (firestore.rules) no Console do Firebase ou use o Modo Demonstração.`;
   }
   if (lower.includes('no document to update') || lower.includes('not-found')) {
     return 'Registro não encontrado no banco. Atualize a página ou tente salvar novamente.';
@@ -110,7 +117,7 @@ export function parseFriendlyFirestoreError(error: unknown): string {
     return 'Sua sessão expirou. Faça login novamente para salvar.';
   }
   if (lower.includes('the client is offline') || lower.includes('unavailable')) {
-    return 'Sem conexão com a nuvem no momento. Verifique sua internet ou tente novamente.';
+    return `Não foi possível conectar ao Firestore do projeto "${firebaseConfig.projectId}". Verifique se o banco Firestore "(default)" já foi criado/ativado no Console do Firebase ou use o Modo Demonstração.`;
   }
   return rawMessage || 'Não foi possível concluir a operação no banco.';
 }

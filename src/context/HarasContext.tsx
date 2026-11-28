@@ -355,7 +355,13 @@ export const HarasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [isDemoMode, activeHaras, members, horses, reproduction, health, healthReminders, documents, nutrition, inventory, training, finance]);
 
   useEffect(() => {
-    testConnection();
+    void testConnection().then((ok) => {
+      if (!ok) {
+        setCloudError(
+          'Não foi possível conectar ao Cloud Firestore. Verifique no Console do Firebase se o banco "(default)" está criado/ativado e com as regras publicadas, ou use o Modo Demonstração.'
+        );
+      }
+    });
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setCloudHarasLoaded(false);
