@@ -41,3 +41,9 @@
 1. Membro atual pode enviar e ler uma foto do cavalo, e enviar PDF na mesma pasta de documentos.
 2. MIME não permitido e arquivo acima de 5 MiB são rejeitados.
 3. Usuário não associado e usuário não autenticado não podem enviar nem ler arquivos do Haras.
+
+## 5. Persistência local sem Cloud Storage
+1. Fotos novas de cavalos são comprimidas e guardadas no IndexedDB do navegador, limitadas a 10 MiB de arquivo original e 1 MiB após compressão.
+2. Fotos locais são associadas ao Haras e ao cavalo, não são enviadas ao Firebase nem sincronizadas com outros membros; falhas de quota devem ser informadas.
+3. Anexos de documentos ficam desabilitados no modo conectado enquanto Cloud Storage não estiver configurado; no Modo Demonstração, o anexo é temporário e não sincroniza.
+4. `storage.rules` permanece preparada e testada no Emulator, mas não publicada; nenhum bucket ou mudança de faturamento foi criado.

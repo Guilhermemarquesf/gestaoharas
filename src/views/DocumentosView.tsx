@@ -8,13 +8,12 @@ import {
   X,
   ExternalLink,
 } from 'lucide-react';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { useHaras } from '../context/HarasContext';
-import { storage, parseFriendlyFirestoreError } from '../lib/firebase';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import type { DocType } from '../types';
 
 export const DocumentosView: React.FC = () => {
-  const { documents, horses, activeHaras, user, isDemoMode, saveDocument, deleteDocument, notify } = useHaras();
+  const { documents, horses, activeHaras, isDemoMode, saveDocument, deleteDocument, notify } = useHaras();
 
   const [typeFilter, setTypeFilter] = useState<'Todos' | DocType>('Todos');
   const [modalOpen, setModalOpen] = useState(false);
@@ -51,25 +50,17 @@ export const DocumentosView: React.FC = () => {
       setUploadError('O arquivo deve ter no máximo 5 MB.');
       return;
     }
+    if (file && !isDemoMode) {
+      setUploadError('Anexos exigem Firebase Storage, desativado para evitar custos. Você ainda pode salvar o registro sem o arquivo.');
+      setFile(null);
+      return;
+    }
     setUploading(true);
     try {
       let fileUrl: string | undefined;
       let fileName = file?.name;
 
-      if (file && user && !isDemoMode) {
-        try {
-          const storageRef = ref(
-            storage,
-            `haras/${activeHaras.id}/documents/${Date.now()}_${file.name}`
-          );
-          await uploadBytes(storageRef, file);
-          fileUrl = await getDownloadURL(storageRef);
-        } catch {
-          setUploadError('Não foi possível enviar o anexo ao Storage. O registro será salvo sem o arquivo.');
-        }
-      } else if (file) {
-        fileUrl = URL.createObjectURL(file);
-      }
+      if (file) fileUrl = URL.createObjectURL(file);
 
       const matchedHorse = horses.find((h) => h.name === horseName);
 
@@ -394,19 +385,33 @@ export const DocumentosView: React.FC = () => {
 
               <div>
                 <label className="block font-semibold mb-1">Anexar PDF ou Foto (Opcional)</label>
-                <label className="flex items-center justify-center gap-2 min-h-[48px] rounded-xl border border-dashed border-neutral-300 dark:border-neutral-700 cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#0D1411]">
+                <label
+                  className={`flex items-center justify-center gap-2 min-h-[48px] rounded-xl border border-dashed border-neutral-300 dark:border-neutral-700 ${
+                    isDemoMode
+                      ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-[#0D1411]'
+                      : 'cursor-not-allowed opacity-50'
+                  }`}
+                >
                   <Upload className="w-4 h-4 text-[#1B4332] dark:text-[#D4A373]" />
-                  <span>{file ? file.name : 'Selecionar PDF ou imagem do documento'}</span>
+                  <span>
+                    {file ? file.name : isDemoMode ? 'Selecionar PDF ou imagem do documento' : 'Anexo indisponível sem Storage'}
+                  </span>
                   <input
                     type="file"
                     accept=".pdf,image/jpeg,image/png,image/webp"
                     className="hidden"
+                    disabled={!isDemoMode || uploading}
                     onChange={(e) => {
                       setUploadError(null);
                       setFile(e.target.files?.[0] || null);
                     }}
                   />
                 </label>
+                <p className="mt-1 text-[10px] text-neutral-500">
+                  {isDemoMode
+                    ? 'Anexos de demonstração ficam apenas nesta sessão do navegador e não sincronizam.'
+                    : 'Para evitar custos, arquivos não são enviados ao Firebase; os dados do documento podem ser salvos sem anexo.'}
+                </p>
                 {uploadError && (
                   <p className="mt-1.5 text-[11px] font-medium text-red-600 dark:text-red-400">
                     {uploadError}

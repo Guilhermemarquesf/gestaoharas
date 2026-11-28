@@ -24,12 +24,19 @@ import {
   Scale,
   TrendingUp,
 } from 'lucide-react';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { useHaras } from '../context/HarasContext';
 import { HORSE_IMAGES } from '../data/seedData';
-import { parseFriendlyFirestoreError, storage } from '../lib/firebase';
+import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { exportHorseSalePdf } from '../utils/pdfExport';
 import { openWhatsAppText } from '../utils/whatsapp';
+import {
+  compressHorsePhoto,
+  deleteLocalHorsePhoto,
+  getHorsePhotoFileError,
+  getLocalHorsePhotoBlobs,
+  getLocalHorsePhotoErrorMessage,
+  saveLocalHorsePhoto,
+} from '../utils/localHorsePhotos';
 import type { Horse, HorseCategory, HorseSex, HorseStatus, WeightPoint } from '../types';
 
 function buildFallbackWeightHistory(horse: Horse): WeightPoint[] {
@@ -84,18 +91,6 @@ const EMPTY_FORM: Omit<Horse, 'id' | 'harasId' | 'ownerId' | 'sharedWithUids'> =
   notes: '',
 };
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error('Não foi possível ler a imagem selecionada.'));
-    };
-    reader.onerror = () => reject(reader.error || new Error('Não foi possível ler a imagem selecionada.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 interface PlantelViewProps {
   initialSelectedHorseId?: string | null;
   onConsumeInitialHorse?: () => void;
@@ -105,7 +100,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   initialSelectedHorseId,
   onConsumeInitialHorse,
 }) => {
-  const { horses, health, activeHaras, user, isDemoMode, saveHorse, deleteHorse, notify } = useHaras();
+  const { horses, health, activeHaras, saveHorse, deleteHorse, notify } = useHaras();
 
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('Todos');
@@ -120,9 +115,17 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
-  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  const [clearLocalPhoto, setClearLocalPhoto] = useState(false);
+  const [localPhotoState, setLocalPhotoState] = useState<{
+    harasId: string;
+    urls: Record<string, string>;
+  }>({ harasId: '', urls: {} });
+  const [localPhotoLoadError, setLocalPhotoLoadError] = useState<string | null>(null);
+  const [photoRefreshKey, setPhotoRefreshKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const localPhotoUrls = localPhotoState.harasId === activeHaras.id ? localPhotoState.urls : {};
 
   useEffect(() => {
     if (!photoFile) {
@@ -134,6 +137,33 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     setPhotoPreviewUrl(previewUrl);
     return () => URL.revokeObjectURL(previewUrl);
   }, [photoFile]);
+
+  useEffect(() => {
+    let active = true;
+    const objectUrls: string[] = [];
+    setLocalPhotoState({ harasId: activeHaras.id, urls: {} });
+
+    void getLocalHorsePhotoBlobs(activeHaras.id, horses.map((horse) => horse.id))
+      .then((photos) => {
+        if (!active) return;
+        const urls: Record<string, string> = {};
+        for (const [horseId, image] of photos) {
+          const url = URL.createObjectURL(image);
+          objectUrls.push(url);
+          urls[horseId] = url;
+        }
+        setLocalPhotoLoadError(null);
+        setLocalPhotoState({ harasId: activeHaras.id, urls });
+      })
+      .catch((error: unknown) => {
+        if (active) setLocalPhotoLoadError(getLocalHorsePhotoErrorMessage(error));
+      });
+
+    return () => {
+      active = false;
+      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [activeHaras.id, horses, photoRefreshKey]);
 
   useEffect(() => {
     if (initialSelectedHorseId) {
@@ -148,6 +178,12 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     () => (selectedHorseId ? horses.find((h) => h.id === selectedHorseId) || null : null),
     [horses, selectedHorseId]
   );
+  const getHorsePhotoUrl = (horse: Horse) =>
+    localPhotoUrls[horse.id] || horse.photoUrl || HORSE_IMAGES.stallion;
+  const formPhotoUrl =
+    photoPreviewUrl ||
+    (!clearLocalPhoto && editingId ? localPhotoUrls[editingId] : null) ||
+    form.photoUrl;
 
   const weightChartData = useMemo(() => {
     if (!selectedHorse) return [];
@@ -195,6 +231,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     setAwardsText('');
     setPhotoFile(null);
     setPhotoError(null);
+    setClearLocalPhoto(false);
     setFormOpen(true);
   };
 
@@ -202,6 +239,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     setEditingId(horse.id);
     setPhotoFile(null);
     setPhotoError(null);
+    setClearLocalPhoto(false);
     setForm({
       name: horse.name,
       breeder: horse.breeder || '',
@@ -242,45 +280,26 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     setFormOpen(false);
     setPhotoFile(null);
     setPhotoError(null);
+    setClearLocalPhoto(false);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setPhotoError(null);
     try {
-      let photoUrl = form.photoUrl;
+      let compressedPhoto: Blob | null = null;
       if (photoFile) {
-        if (isDemoMode) {
-          try {
-            photoUrl = await readFileAsDataUrl(photoFile);
-          } catch (readError) {
-            setPhotoError(parseFriendlyFirestoreError(readError));
-            throw readError;
-          }
-        } else {
-          if (!user || !activeHaras) {
-            throw new Error('Entre em um Haras conectado para enviar uma foto.');
-          }
-
-          const safeName = photoFile.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'foto';
-          const uniqueId =
-            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-              ? crypto.randomUUID()
-              : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          const photoRef = ref(
-            storage,
-            `haras/${activeHaras.id}/documents/horse-photo-${uniqueId}-${safeName}`
-          );
-          setPhotoUploading(true);
-          try {
-            await uploadBytes(photoRef, photoFile, { contentType: photoFile.type });
-            photoUrl = await getDownloadURL(photoRef);
-          } catch (uploadError) {
-            setPhotoError(`Não foi possível enviar a foto: ${parseFriendlyFirestoreError(uploadError)}`);
-            throw uploadError;
-          } finally {
-            setPhotoUploading(false);
-          }
+        setPhotoProcessing(true);
+        try {
+          compressedPhoto = await compressHorsePhoto(photoFile);
+        } catch (error) {
+          const message = getLocalHorsePhotoErrorMessage(error);
+          setPhotoError(message);
+          notify(message, 'error');
+          return;
+        } finally {
+          setPhotoProcessing(false);
         }
       }
 
@@ -292,7 +311,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
 
       const savedId = await saveHorse({
         ...form,
-        photoUrl,
+        photoUrl: form.photoUrl,
         id: editingId,
         awards,
         salePrice: form.salePrice !== undefined && form.salePrice !== null && String(form.salePrice) !== ''
@@ -306,8 +325,39 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
           : undefined,
       });
 
+      if (compressedPhoto) {
+        setPhotoProcessing(true);
+        try {
+          await saveLocalHorsePhoto(activeHaras.id, savedId, compressedPhoto);
+        } catch (error) {
+          const message = getLocalHorsePhotoErrorMessage(error);
+          setEditingId(savedId);
+          setPhotoError(message);
+          notify(`A ficha foi salva, mas a foto não ficou salva neste dispositivo: ${message}`, 'error');
+          return;
+        } finally {
+          setPhotoProcessing(false);
+        }
+      } else if (clearLocalPhoto && editingId) {
+        setPhotoProcessing(true);
+        try {
+          await deleteLocalHorsePhoto(activeHaras.id, savedId);
+        } catch (error) {
+          const message = getLocalHorsePhotoErrorMessage(error);
+          setEditingId(savedId);
+          setPhotoError(message);
+          notify(`A ficha foi salva, mas não foi possível remover a foto local: ${message}`, 'error');
+          return;
+        } finally {
+          setPhotoProcessing(false);
+        }
+      }
+
+      setPhotoRefreshKey((current) => current + 1);
+      setLocalPhotoLoadError(null);
       setFormOpen(false);
       setPhotoFile(null);
+      setClearLocalPhoto(false);
       notify(editingId ? 'Ficha do animal atualizada.' : 'Novo animal cadastrado no plantel.');
       if (selectedHorseId && selectedHorseId === savedId) {
         setSelectedHorseId(savedId);
@@ -315,6 +365,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     } catch (err) {
       notify(parseFriendlyFirestoreError(err), 'error');
     } finally {
+      setPhotoProcessing(false);
       setSaving(false);
     }
   };
@@ -394,6 +445,15 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         </button>
       </div>
 
+      {localPhotoLoadError && (
+        <p
+          role="alert"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          As fotos locais não puderam ser carregadas: {localPhotoLoadError}
+        </p>
+      )}
+
       {/* Filters Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
         <div className="relative w-full lg:flex-1 lg:max-w-md min-w-0">
@@ -450,6 +510,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredHorses.map((horse) => {
             const offspringCount = getOffspring(horse).length;
+            const photoUrl = getHorsePhotoUrl(horse);
             return (
               <article
                 key={horse.id}
@@ -460,14 +521,12 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                   onClick={() => setSelectedHorseId(horse.id)}
                   className="relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-br from-[#1B4332] to-[#0D1F17] text-left"
                 >
-                  {horse.photoUrl ? (
-                    <img
-                      src={horse.photoUrl}
-                      alt={horse.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                    />
-                  ) : null}
+                  <img
+                    src={photoUrl}
+                    alt={horse.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                  />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
                   <div className="absolute bottom-3 left-4 right-4 text-white">
                     <p className="text-[11px] font-medium text-[#D4A373] truncate">
@@ -618,14 +677,12 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
               {/* Hero Photo + Identification */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                 <div className="aspect-[4/3] md:aspect-auto md:min-h-[260px] rounded-2xl overflow-hidden bg-[#1B4332]">
-                  {selectedHorse.photoUrl && (
-                    <img
-                      src={selectedHorse.photoUrl}
-                      alt={selectedHorse.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  )}
+                  <img
+                    src={getHorsePhotoUrl(selectedHorse)}
+                    alt={selectedHorse.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-4 text-sm content-start">
@@ -942,8 +999,20 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                     setDeleting(true);
                     try {
                       await deleteHorse(selectedHorse.id);
+                      let photoCleanupError: string | null = null;
+                      try {
+                        await deleteLocalHorsePhoto(activeHaras.id, selectedHorse.id);
+                      } catch (error) {
+                        photoCleanupError = getLocalHorsePhotoErrorMessage(error);
+                      }
+                      setPhotoRefreshKey((current) => current + 1);
                       setSelectedHorseId(null);
-                      notify('Animal removido do plantel.');
+                      notify(
+                        photoCleanupError
+                          ? `Animal removido, mas a foto local permaneceu neste dispositivo: ${photoCleanupError}`
+                          : 'Animal removido do plantel.',
+                        photoCleanupError ? 'error' : 'success'
+                      );
                     } catch (err) {
                       notify(parseFriendlyFirestoreError(err), 'error');
                     } finally {
@@ -1280,6 +1349,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                       setForm({ ...form, photoUrl: e.target.value });
                       setPhotoFile(null);
                       setPhotoError(null);
+                      setClearLocalPhoto(Boolean(editingId && localPhotoUrls[editingId]));
                     }}
                     className="w-full min-h-[38px] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] px-3 text-xs"
                   >
@@ -1294,7 +1364,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                   <div className="mt-3 flex items-center gap-3">
                     <div className="h-16 w-20 shrink-0 overflow-hidden rounded-lg bg-neutral-100 dark:bg-neutral-800">
                       <img
-                        src={photoPreviewUrl || form.photoUrl}
+                        src={formPhotoUrl}
                         alt="Prévia da foto do animal"
                         className="h-full w-full object-cover"
                       />
@@ -1312,40 +1382,42 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                             e.currentTarget.value = '';
                             if (!selectedFile) return;
 
-                            const maxSize = isDemoMode ? 1024 * 1024 : 5 * 1024 * 1024;
-                            if (!['image/jpeg', 'image/png', 'image/webp'].includes(selectedFile.type)) {
+                            const validationError = getHorsePhotoFileError(selectedFile);
+                            if (validationError) {
                               setPhotoFile(null);
-                              setPhotoError('Escolha uma imagem JPG, PNG ou WebP.');
-                              return;
-                            }
-                            if (selectedFile.size > maxSize) {
-                              setPhotoFile(null);
-                              setPhotoError(
-                                isDemoMode
-                                  ? 'No Modo Demonstração, a foto deve ter no máximo 1 MB.'
-                                  : 'A foto deve ter no máximo 5 MB.'
-                              );
+                              setPhotoError(validationError);
                               return;
                             }
 
+                            setClearLocalPhoto(false);
                             setPhotoError(null);
                             setPhotoFile(selectedFile);
                           }}
                         />
                       </label>
                       <p className="mt-1 text-[10px] text-neutral-500">
-                        {photoFile ? photoFile.name : 'JPG, PNG ou WebP'}
+                        {photoFile ? photoFile.name : 'JPG, PNG ou WebP (original até 10 MB)'}
                       </p>
                     </div>
                   </div>
+                  {editingId && localPhotoUrls[editingId] && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClearLocalPhoto((current) => !current);
+                        setPhotoFile(null);
+                      }}
+                      className="mt-2 text-[10px] font-semibold text-[#1B4332] underline dark:text-[#D4A373]"
+                    >
+                      {clearLocalPhoto ? 'Manter foto deste dispositivo' : 'Remover foto deste dispositivo'}
+                    </button>
+                  )}
+                  <p className="mt-2 text-[10px] text-neutral-500">
+                    A foto será reduzida e salva somente neste navegador/dispositivo (até 1 MB). Ela não sincroniza com a equipe nem com o Firebase.
+                  </p>
                   {photoError && (
                     <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">
                       {photoError}
-                    </p>
-                  )}
-                  {isDemoMode && (
-                    <p className="mt-1 text-[10px] text-neutral-500">
-                      No Modo Demonstração, a foto fica salva localmente.
                     </p>
                   )}
                 </div>
@@ -1413,7 +1485,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                   disabled={saving}
                   className="min-h-[42px] px-5 rounded-xl bg-[#1B4332] dark:bg-[#D4A373] text-white dark:text-[#0D1411] text-xs font-semibold"
                 >
-                  {photoUploading ? 'Enviando foto...' : saving ? 'Salvando...' : 'Salvar Ficha'}
+                  {photoProcessing ? 'Processando foto local...' : saving ? 'Salvando...' : 'Salvar Ficha'}
                 </button>
               </div>
             </form>

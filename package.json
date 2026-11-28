@@ -11,7 +11,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:rules": "firebase emulators:exec --only firestore --project demo-gestaoharas \"tsx --test firestore.rules.emulator.test.ts\"",
-    "test:storage": "firebase emulators:exec --only firestore,storage --project demo-gestaoharas \"tsx --test storage.rules.emulator.test.ts\""
+    "test:storage": "firebase emulators:exec --only firestore,storage --project demo-gestaoharas \"tsx --test storage.rules.emulator.test.ts\"",
+    "test:local-photos": "tsx --test src/utils/localHorsePhotos.test.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -41,6 +42,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.27.0",
+    "fake-indexeddb": "^6.2.8",
     "firebase-tools": "^15.37.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
