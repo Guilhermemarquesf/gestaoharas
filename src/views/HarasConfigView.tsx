@@ -8,6 +8,8 @@ import {
   RotateCcw,
   Sun,
   Moon,
+  Share2,
+  Info,
 } from 'lucide-react';
 import { useHaras } from '../context/HarasContext';
 import { HARAS_CREST_URL } from '../data/seedData';
@@ -308,21 +310,59 @@ export const HarasConfigView: React.FC = () => {
           <h2 className="text-base font-bold">Equipe & Permissões de Acesso</h2>
         </div>
 
+        <div className="p-3 rounded-xl bg-blue-50/80 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/50 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
+          <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+          <div className="space-y-0.5">
+            <p className="font-semibold">Como funciona o convite da equipe:</p>
+            <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed">
+              O sistema não envia e-mails automáticos. Para que o convidado acesse, clique no botão <strong>"Copiar Convite"</strong> e envie a mensagem para ele (via WhatsApp ou e-mail). Ao entrar no aplicativo e fazer login com o e-mail cadastrado, ele terá acesso ao Haras.
+            </p>
+          </div>
+        </div>
+
         <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl">
           {members.map((m) => {
             const isOwnerRow = m.uid === activeHaras.ownerId || m.id === activeHaras.ownerId;
+            const isPending = m.status !== 'active';
             return (
               <div
                 key={m.id}
                 className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div>
-                  <p className="text-sm font-bold">{m.displayName}</p>
-                  <p className="text-xs text-neutral-500">
-                    {m.email} · {m.status === 'active' ? 'Ativo' : 'Convite pendente'}
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-bold">{m.displayName}</p>
+                    {isPending ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+                        Convite pendente
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
+                        Ativo
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    {m.email}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isPending && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const appUrl = window.location.origin;
+                        const shareText = `Olá ${m.displayName}! Você foi convidado para acessar e gerenciar o ${activeHaras.name} no EquiGestor Haras como ${m.role}. Acesse pelo link: ${appUrl}`;
+                        navigator.clipboard.writeText(shareText);
+                        notify('Mensagem com o link do convite copiada!');
+                      }}
+                      title="Copiar convite para enviar via WhatsApp ou mensagem"
+                      className="min-h-[36px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0D1411] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#D4A373]" />
+                      <span>Copiar Convite</span>
+                    </button>
+                  )}
                   <select
                     value={m.role}
                     disabled={isOwnerRow}
