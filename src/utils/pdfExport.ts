@@ -5,6 +5,7 @@ import type {
   HealthRecord,
   Horse,
 } from '../types';
+import { withImageCacheBuster } from './whatsapp';
 
 function formatCurrency(val: number): string {
   return new Intl.NumberFormat('pt-BR', {
@@ -22,6 +23,7 @@ interface LoadedPdfImage {
 export interface HorseSalePdfOptions {
   photoBlob?: Blob | null;
   photoUrl?: string;
+  cacheBust?: boolean;
 }
 
 function drawSourceToJpeg(
@@ -78,7 +80,7 @@ async function loadBlobAsPdfImage(blob: Blob): Promise<LoadedPdfImage | null> {
   if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Image !== 'undefined') {
     const objectUrl = URL.createObjectURL(blob);
     try {
-      const loaded = await loadUrlAsPdfImage(objectUrl);
+      const loaded = await loadImageElementAsPdfImage(objectUrl);
       if (loaded) return loaded;
     } finally {
       URL.revokeObjectURL(objectUrl);
@@ -95,7 +97,7 @@ async function loadBlobAsPdfImage(blob: Blob): Promise<LoadedPdfImage | null> {
   return null;
 }
 
-function loadUrlAsPdfImage(url: string): Promise<LoadedPdfImage | null> {
+function loadImageElementAsPdfImage(url: string): Promise<LoadedPdfImage | null> {
   if (typeof Image === 'undefined') return Promise.resolve(null);
 
   return new Promise((resolve) => {
@@ -128,6 +130,45 @@ function loadUrlAsPdfImage(url: string): Promise<LoadedPdfImage | null> {
   });
 }
 
+async function fetchRemoteUrlAsBlob(url: string): Promise<Blob | null> {
+  if (typeof fetch !== 'function' || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const res = await fetch(url, { cache: 'reload', mode: 'cors' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return blob.size > 0 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadUrlAsPdfImage(
+  url: string,
+  cacheBust = true
+): Promise<LoadedPdfImage | null> {
+  const isHttp = /^https?:\/\//i.test(url);
+  const bustedUrl = isHttp && cacheBust ? withImageCacheBuster(url) : url;
+
+  if (isHttp) {
+    const remoteBlob =
+      (await fetchRemoteUrlAsBlob(bustedUrl)) ??
+      (bustedUrl !== url ? await fetchRemoteUrlAsBlob(url) : null);
+    if (remoteBlob) {
+      const loadedFromBlob = await loadBlobAsPdfImage(remoteBlob);
+      if (loadedFromBlob) return loadedFromBlob;
+    }
+  }
+
+  const fromBustedImg = await loadImageElementAsPdfImage(bustedUrl);
+  if (fromBustedImg) return fromBustedImg;
+
+  if (bustedUrl !== url) {
+    return loadImageElementAsPdfImage(url);
+  }
+
+  return null;
+}
+
 async function resolveHorsePdfImage(
   horse: Horse,
   options?: HorseSalePdfOptions
@@ -137,12 +178,13 @@ async function resolveHorsePdfImage(
     if (fromBlob) return fromBlob;
   }
 
+  const cacheBust = options?.cacheBust ?? true;
   const candidateUrls = [options?.photoUrl, horse.photoUrl].filter(
     (value, idx, arr): value is string => Boolean(value) && arr.indexOf(value) === idx
   );
 
   for (const url of candidateUrls) {
-    const fromUrl = await loadUrlAsPdfImage(url);
+    const fromUrl = await loadUrlAsPdfImage(url, cacheBust);
     if (fromUrl) return fromUrl;
   }
 

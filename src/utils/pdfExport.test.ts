@@ -108,3 +108,60 @@ test('shareHorseSalePdf shares the generated PDF file via Web Share API when sup
     else Reflect.deleteProperty(globalThis, 'navigator');
   }
 });
+
+test('createHorseSalePdf fetches updated remote photoUrl with cache-busting and reload policy', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalFileReader = globalThis.FileReader;
+  const fetchCalls: Array<{ url: string; cache?: RequestCache }> = [];
+
+  class MockFileReader {
+    result: string | null = null;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    readAsDataURL(blob: Blob) {
+      void blob.arrayBuffer().then((buf) => {
+        const b64 = Buffer.from(buf).toString('base64');
+        this.result = `data:image/jpeg;base64,${b64}`;
+        this.onload?.();
+      });
+    }
+  }
+
+  Object.defineProperty(globalThis, 'FileReader', {
+    configurable: true,
+    value: MockFileReader,
+  });
+
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    value: async (input: string | URL | Request, init?: RequestInit) => {
+      fetchCalls.push({ url: String(input), cache: init?.cache });
+      return new Response(TINY_JPEG_BYTES, {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' },
+      });
+    },
+  });
+
+  try {
+    const updatedUrl = 'https://cdn.example.com/horses/new-photo.jpg';
+    const { blob } = await createHorseSalePdf(sampleHorse, sampleHaras, [], [], {
+      photoUrl: updatedUrl,
+    });
+    assert.equal(fetchCalls.length, 1);
+    assert.match(fetchCalls[0].url, /^https:\/\/cdn\.example\.com\/horses\/new-photo\.jpg\?_imgv=\d+$/);
+    assert.equal(fetchCalls[0].cache, 'reload');
+
+    const pdfText = Buffer.from(await blob.arrayBuffer()).toString('latin1');
+    assert.match(pdfText, /\/Subtype \/Image/);
+  } finally {
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: originalFetch,
+    });
+    Object.defineProperty(globalThis, 'FileReader', {
+      configurable: true,
+      value: originalFileReader,
+    });
+  }
+});

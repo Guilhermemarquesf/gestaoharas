@@ -25,11 +25,18 @@ import {
   TrendingUp,
   Send,
 } from 'lucide-react';
+import { doc, getDocFromServer } from 'firebase/firestore';
 import { useHaras } from '../context/HarasContext';
 import { HORSE_IMAGES } from '../data/seedData';
-import { parseFriendlyFirestoreError } from '../lib/firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  parseFriendlyFirestoreError,
+} from '../lib/firebase';
 import { exportHorseSalePdf, shareHorseSalePdf } from '../utils/pdfExport';
-import { openWhatsAppText } from '../utils/whatsapp';
+import { sendHorseWhatsApp } from '../utils/whatsapp';
 import {
   compressHorsePhoto,
   deleteLocalHorsePhoto,
@@ -101,7 +108,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   initialSelectedHorseId,
   onConsumeInitialHorse,
 }) => {
-  const { horses, health, activeHaras, saveHorse, deleteHorse, notify } = useHaras();
+  const { horses, health, activeHaras, isDemoMode, saveHorse, deleteHorse, notify } = useHaras();
 
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('Todos');
@@ -401,28 +408,42 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     }
   };
 
-  const handleWhatsAppShare = (horse: Horse) => {
-    const lines = [
-      `*${activeHaras.name} — Ficha Comercial*`,
-      `Cavalo: *${horse.name}*`,
-      `Raça: ${horse.breed} · Sexo: ${horse.sex}`,
-      horse.registryNumber ? `Registro: ${horse.registryNumber}` : '',
-      horse.coat ? `Pelagem: ${horse.coat}` : '',
-      horse.sireName || horse.damName
-        ? `Genealogia: ${horse.sireName || '—'} x ${horse.damName || '—'}`
-        : '',
-      horse.awards && horse.awards.length > 0
-        ? `Premiações: ${horse.awards.slice(0, 2).join('; ')}`
-        : '',
-      horse.forSale && horse.salePrice
-        ? `Investimento: ${formatBRL(horse.salePrice)}`
-        : '',
-      horse.notes ? `Obs: ${horse.notes}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
+  const fetchFreshHorseForShare = async (horse: Horse): Promise<Horse> => {
+    if (
+      isDemoMode ||
+      !auth.currentUser?.emailVerified ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
+      return horse;
+    }
 
-    openWhatsAppText(lines);
+    const path = `haras/${activeHaras.id}/horses/${horse.id}`;
+    try {
+      const snap = await getDocFromServer(doc(db, 'haras', activeHaras.id, 'horses', horse.id));
+      if (snap.exists()) {
+        return {
+          ...horse,
+          ...(snap.data() as Omit<Horse, 'id'>),
+          id: snap.id,
+        };
+      }
+      return horse;
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'permission-denied') {
+        handleFirestoreError(error, OperationType.GET, path);
+      }
+      return horse;
+    }
+  };
+
+  const handleWhatsAppShare = async (horse: Horse) => {
+    try {
+      const freshHorse = await fetchFreshHorseForShare(horse);
+      sendHorseWhatsApp(activeHaras.name, freshHorse, freshHorse.photoUrl);
+    } catch (err) {
+      notify(parseFriendlyFirestoreError(err), 'error');
+    }
   };
 
   const getHorseSalePdfPhotoOptions = async (horse: Horse) => {
@@ -435,24 +456,30 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     }
     return {
       photoBlob,
-      photoUrl: getHorsePhotoUrl(horse),
+      photoUrl: horse.photoUrl || getHorsePhotoUrl(horse),
+      cacheBust: true,
     };
   };
 
   const handleDownloadSalePdf = async (horse: Horse) => {
     setPdfBusy(true);
     try {
-      const photoOptions = await getHorseSalePdfPhotoOptions(horse);
+      const freshHorse = await fetchFreshHorseForShare(horse);
+      const photoOptions = await getHorseSalePdfPhotoOptions(freshHorse);
       await exportHorseSalePdf(
-        horse,
+        freshHorse,
         activeHaras,
-        getOffspring(horse),
+        getOffspring(freshHorse),
         health,
         photoOptions
       );
       notify('PDF comercial gerado para download.');
-    } catch {
-      notify('Não foi possível gerar o PDF comercial.', 'error');
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.includes('permission')
+          ? parseFriendlyFirestoreError(err)
+          : 'Não foi possível gerar o PDF comercial.';
+      notify(message, 'error');
     } finally {
       setPdfBusy(false);
     }
@@ -461,11 +488,12 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const handleShareSalePdf = async (horse: Horse) => {
     setPdfBusy(true);
     try {
-      const photoOptions = await getHorseSalePdfPhotoOptions(horse);
+      const freshHorse = await fetchFreshHorseForShare(horse);
+      const photoOptions = await getHorseSalePdfPhotoOptions(freshHorse);
       const outcome = await shareHorseSalePdf(
-        horse,
+        freshHorse,
         activeHaras,
-        getOffspring(horse),
+        getOffspring(freshHorse),
         health,
         photoOptions
       );
@@ -474,8 +502,12 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       } else if (outcome === 'downloaded') {
         notify('PDF gerado com a foto atualizada e baixado para envio.');
       }
-    } catch {
-      notify('Não foi possível gerar o PDF para envio.', 'error');
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.includes('permission')
+          ? parseFriendlyFirestoreError(err)
+          : 'Não foi possível gerar o PDF para envio.';
+      notify(message, 'error');
     } finally {
       setPdfBusy(false);
     }
@@ -646,7 +678,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleWhatsAppShare(horse)}
+                        onClick={() => void handleWhatsAppShare(horse)}
                         title="Compartilhar no WhatsApp"
                         className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                       >
@@ -709,7 +741,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleWhatsAppShare(selectedHorse)}
+                  onClick={() => void handleWhatsAppShare(selectedHorse)}
                   className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 whitespace-nowrap"
                 >
                   <Share2 className="w-4 h-4 text-emerald-600" />

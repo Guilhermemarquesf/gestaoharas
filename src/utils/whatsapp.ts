@@ -1,4 +1,10 @@
-import type { FinancialTransaction, HealthRecord, HealthReminder, InventoryItem } from '../types';
+import type {
+  FinancialTransaction,
+  HealthRecord,
+  HealthReminder,
+  Horse,
+  InventoryItem,
+} from '../types';
 
 export function getWhatsAppUrl(text: string): string {
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
@@ -21,6 +27,63 @@ function formatBRL(val: number): string {
     currency: 'BRL',
     maximumFractionDigits: 0,
   }).format(val);
+}
+
+export function withImageCacheBuster(url?: string, cacheKey: string | number = Date.now()): string {
+  const trimmed = url?.trim();
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+
+  try {
+    const parsed = new URL(trimmed);
+    parsed.searchParams.set('_imgv', String(cacheKey));
+    return parsed.toString();
+  } catch {
+    const separator = trimmed.includes('?') ? '&' : '?';
+    return `${trimmed}${separator}_imgv=${encodeURIComponent(String(cacheKey))}`;
+  }
+}
+
+export function buildHorseWhatsAppText(
+  harasName: string,
+  horse: Horse,
+  photoUrlOverride?: string,
+  cacheKey: string | number = Date.now()
+): string {
+  const rawPhotoUrl = (photoUrlOverride ?? horse.photoUrl)?.trim() || '';
+  const shareablePhotoUrl = /^https?:\/\//i.test(rawPhotoUrl)
+    ? withImageCacheBuster(rawPhotoUrl, cacheKey)
+    : '';
+
+  return [
+    `*${harasName} — Ficha Comercial*`,
+    `Cavalo: *${horse.name}*`,
+    `Raça: ${horse.breed} · Sexo: ${horse.sex}`,
+    horse.registryNumber ? `Registro: ${horse.registryNumber}` : '',
+    horse.coat ? `Pelagem: ${horse.coat}` : '',
+    horse.sireName || horse.damName
+      ? `Genealogia: ${horse.sireName || '—'} x ${horse.damName || '—'}`
+      : '',
+    horse.awards && horse.awards.length > 0
+      ? `Premiações: ${horse.awards.slice(0, 2).join('; ')}`
+      : '',
+    horse.forSale && horse.salePrice
+      ? `Investimento: ${formatBRL(horse.salePrice)}`
+      : '',
+    horse.notes ? `Obs: ${horse.notes}` : '',
+    shareablePhotoUrl ? `Foto atualizada: ${shareablePhotoUrl}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function sendHorseWhatsApp(
+  harasName: string,
+  horse: Horse,
+  photoUrlOverride?: string,
+  cacheKey?: string | number
+): void {
+  openWhatsAppText(buildHorseWhatsAppText(harasName, horse, photoUrlOverride, cacheKey));
 }
 
 export function buildFinanceWhatsAppText(harasName: string, tx: FinancialTransaction): string {
